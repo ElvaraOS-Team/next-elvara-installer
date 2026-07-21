@@ -1,0 +1,13 @@
+# 自定义安装包列表
+base
+base-devel
+linux-zen
+linux-zen-headers
+linux-firmware
+linux-firmware-marvell
+amd-ucode
+intel-ucode
+grub
+efibootmgr
+networkmanager
+systemd-resolvconf
