@@ -1,19 +1,16 @@
-use std::fs::{self, OpenOptions};
 use std::io::Write;
-
-use std::path::Path;
 use std::process::Command;
 
 const CUSTOM_PACKAGES: &str = include_str!("../custom/packages.txt");
 
 fn sudo(args: &[&str]) -> anyhow::Result<()> {
-    let out = Command::new("sudo")
+    log::debug!(target: "installer::command", "running: sudo {}", args.join(" "));
+    let status = Command::new("sudo")
         .args(args)
-        .output()
+        .status()
         .map_err(|e| anyhow::anyhow!("Failed to run sudo {}: {}", args.join(" "), e))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        anyhow::bail!("Command failed: sudo {}\n{}", args.join(" "), stderr);
+    if !status.success() {
+        anyhow::bail!("Command failed with {}: sudo {}", status, args.join(" "));
     }
     Ok(())
 }
@@ -36,12 +33,25 @@ fn arch_chroot(args: &[&str]) -> anyhow::Result<()> {
     sudo(&full)
 }
 
-fn write_file(path: &str, content: &str) -> anyhow::Result<()> {
-    if let Some(parent) = Path::new(path).parent() {
-        fs::create_dir_all(parent)?;
+fn write_root_file(path: &str, content: &[u8]) -> anyhow::Result<()> {
+    log::debug!(target: "installer::command", "writing root-owned file: {}", path);
+    let mut child = Command::new("sudo")
+        .args(["tee", path])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| anyhow::anyhow!("Failed to write {} through sudo: {}", path, e))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(content)
+            .map_err(|e| anyhow::anyhow!("Failed to send contents to {}: {}", path, e))?;
     }
-    let mut f = OpenOptions::new().create(true).write(true).truncate(true).open(path)?;
-    f.write_all(content.as_bytes())?;
+    let status = child
+        .wait()
+        .map_err(|e| anyhow::anyhow!("Failed waiting for sudo tee {}: {}", path, e))?;
+    if !status.success() {
+        anyhow::bail!("Failed to write {}: {}", path, status);
+    }
     Ok(())
 }
 
@@ -118,7 +128,7 @@ fn parse_packages() -> Vec<String> {
     pkgs_from_text(CUSTOM_PACKAGES)
 }
 
-fn pkgs_from_text(text: &str) -> Vec<String> {
+pub(crate) fn pkgs_from_text(text: &str) -> Vec<String> {
     let result: Vec<String> = text
         .lines()
         .filter_map(|line| {
@@ -143,8 +153,8 @@ fn pkgs_from_text(text: &str) -> Vec<String> {
 pub fn generate_fstab(mount_point: &str) -> anyhow::Result<()> {
     let out = run_cmd_output(&["genfstab", "-U", mount_point])?;
     let path = format!("{}/etc/fstab", mount_point);
-    let mut f = OpenOptions::new().create(true).append(true).open(&path)?;
-    f.write_all(out.as_bytes())?;
+    write_root_file(&path, out.as_bytes())
+        .map_err(|e| anyhow::anyhow!("生成 fstab 失败 ({}): {}", path, e))?;
     Ok(())
 }
 
@@ -171,9 +181,9 @@ pub fn set_passwd(mount_point: &str, user: &str, password: &str) -> anyhow::Resu
     Ok(())
 }
 
-/// Rebuild initramfs (best-effort)
-pub fn regenerate_initramfs() {
-    let _ = arch_chroot(&["mkinitcpio", "-P"]);
+/// Rebuild initramfs
+pub fn regenerate_initramfs() -> anyhow::Result<()> {
+    arch_chroot(&["mkinitcpio", "-P"])
 }
 
 /// Unmount all filesystems
@@ -183,9 +193,71 @@ pub fn umount_all() {
 }
 
 pub fn write_system_file(mount_point: &str, path: &str, content: &str) -> anyhow::Result<()> {
-    write_file(&format!("{}{}", mount_point, path), content)
+    let full_path = format!("{}{}", mount_point, path);
+    write_root_file(&full_path, content.as_bytes())
+        .map_err(|e| anyhow::anyhow!("写入系统文件失败 ({}): {}", full_path, e))
 }
 
 pub fn chroot(args: &[&str]) -> anyhow::Result<()> {
     arch_chroot(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_pkgs_from_text_empty() {
+        let pkgs = pkgs_from_text("");
+        // Empty input should return defaults
+        assert!(pkgs.contains(&"base".to_string()));
+        assert!(pkgs.contains(&"linux".to_string()));
+    }
+
+    #[test]
+    fn test_pkgs_from_text_comments_only() {
+        let pkgs = pkgs_from_text("# this is a comment\n# another comment");
+        assert!(pkgs.contains(&"base".to_string()));
+    }
+
+    #[test]
+    fn test_pkgs_from_text_basic() {
+        let pkgs = pkgs_from_text("base linux-zen linux-firmware");
+        assert_eq!(pkgs, vec!["base", "linux-zen", "linux-firmware"]);
+    }
+
+    #[test]
+    fn test_pkgs_from_text_multiline() {
+        let pkgs = pkgs_from_text("base\nlinux-zen\nlinux-firmware");
+        assert_eq!(pkgs, vec!["base", "linux-zen", "linux-firmware"]);
+    }
+
+    #[test]
+    fn test_pkgs_from_text_with_comments() {
+        let pkgs = pkgs_from_text(
+            "base linux-zen  # the kernel\nlinux-firmware  # firmware\n# this is a full-line comment\ngrub"
+        );
+        assert_eq!(pkgs, vec!["base", "linux-zen", "linux-firmware", "grub"]);
+    }
+
+    #[test]
+    fn test_pkgs_from_text_whitespace_lines() {
+        let pkgs = pkgs_from_text("base\n  \nlinux\n\t\nfw");
+        assert_eq!(pkgs, vec!["base", "linux", "fw"]);
+    }
+
+    #[test]
+    fn test_pkgs_from_text_multiple_per_line() {
+        let pkgs = pkgs_from_text("base base-devel\nlinux-zen\nlinux-firmware amd-ucode intel-ucode");
+        assert_eq!(pkgs, vec!["base", "base-devel", "linux-zen", "linux-firmware", "amd-ucode", "intel-ucode"]);
+    }
+
+    #[test]
+    #[ignore = "需要 sudo 权限，在 CI 中不可用"]
+    fn test_install_base_runs_with_valid_mount() {
+        // install_base will fail without sudo, but we can verify it doesn't panic
+        let result = install_base("/nonexistent");
+        // On a CI/non-sudo environment, this should just return an Err
+        assert!(result.is_err(), "Expected install_base to fail without proper environment");
+    }
 }

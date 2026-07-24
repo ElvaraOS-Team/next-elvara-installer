@@ -1,19 +1,13 @@
 use std::process::Command;
 
 fn sudo(args: &[&str]) -> anyhow::Result<()> {
-    let out = Command::new("sudo")
+    log::debug!(target: "installer::command", "running: sudo {}", args.join(" "));
+    let status = Command::new("sudo")
         .args(args)
-        .output()
+        .status()
         .map_err(|e| anyhow::anyhow!("Failed to run sudo {}: {}", args.join(" "), e))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        anyhow::bail!(
-            "Command failed: sudo {}\nstdout: {}\nstderr: {}",
-            args.join(" "),
-            stdout,
-            stderr
-        );
+    if !status.success() {
+        anyhow::bail!("Command failed with {}: sudo {}", status, args.join(" "));
     }
     Ok(())
 }

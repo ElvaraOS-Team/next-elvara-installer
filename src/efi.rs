@@ -52,7 +52,7 @@ pub fn get_disk_data() -> anyhow::Result<Vec<DiskInfo>> {
 
     let mut disks = Vec::new();
     for dev in root.blockdevices {
-        if dev.dtype != "disk" {
+        if dev.dtype != "disk" || is_install_device_blacklisted(&dev.name) {
             continue;
         }
         let model = get_device_model(&dev.name).unwrap_or_default();
@@ -75,6 +75,12 @@ pub fn get_disk_data() -> anyhow::Result<Vec<DiskInfo>> {
         });
     }
     Ok(disks)
+}
+
+fn is_install_device_blacklisted(name: &str) -> bool {
+    ["loop", "zram", "sr", "fd", "ram"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
 }
 
 fn get_device_model(name: &str) -> Option<String> {
@@ -112,5 +118,92 @@ pub fn get_partition_path(disk: &str, num: u32) -> String {
         format!("{}p{}", disk, num)
     } else {
         format!("{}{}", disk, num)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_partition_path_sda() {
+        assert_eq!(get_partition_path("/dev/sda", 1), "/dev/sda1");
+        assert_eq!(get_partition_path("/dev/sda", 5), "/dev/sda5");
+    }
+
+    #[test]
+    fn test_partition_path_nvme() {
+        assert_eq!(get_partition_path("/dev/nvme0n1", 1), "/dev/nvme0n1p1");
+        assert_eq!(get_partition_path("/dev/nvme0n1", 2), "/dev/nvme0n1p2");
+    }
+
+    #[test]
+    fn test_partition_path_mmcblk() {
+        assert_eq!(get_partition_path("/dev/mmcblk0", 1), "/dev/mmcblk0p1");
+    }
+
+    #[test]
+    fn test_partition_path_nbd() {
+        assert_eq!(get_partition_path("/dev/nbd0", 1), "/dev/nbd0p1");
+    }
+
+    #[test]
+    fn test_partition_path_virtio() {
+        assert_eq!(get_partition_path("/dev/vda", 1), "/dev/vda1");
+    }
+
+    #[test]
+    fn test_install_device_blacklist() {
+        for name in ["loop0", "zram0", "sr0", "fd0", "ram0"] {
+            assert!(is_install_device_blacklisted(name));
+        }
+        for name in ["sda", "vda", "nvme0n1", "mmcblk0"] {
+            assert!(!is_install_device_blacklisted(name));
+        }
+    }
+
+    #[test]
+    fn test_boot_mode_returns_string() {
+        let mode = get_boot_mode();
+        // Should always return one of the three valid values
+        assert!(
+            mode == "uefi" || mode == "uefi32" || mode == "boot",
+            "Unexpected boot mode: {}",
+            mode
+        );
+    }
+
+    #[test]
+    fn test_disk_data_struct_sizes() {
+        let info = DiskInfo {
+            name: "/dev/sda".into(),
+            model: "Test Disk".into(),
+            size: "100G".into(),
+            children: vec![
+                PartInfo {
+                    name: "/dev/sda1".into(),
+                    fstype: "ext4".into(),
+                    size: "50G".into(),
+                    parttype: "0x83".into(),
+                },
+            ],
+        };
+        assert_eq!(info.name, "/dev/sda");
+        assert_eq!(info.children.len(), 1);
+        assert_eq!(info.children[0].fstype, "ext4");
+    }
+
+    #[test]
+    fn test_get_disk_data_runs() {
+        // Integration test: lsblk must be available on any Linux system
+        let result = get_disk_data();
+        assert!(result.is_ok(), "get_disk_data failed: {:?}", result.err());
+        let disks = result.unwrap();
+        // Should find at least the root disk
+        assert!(!disks.is_empty(), "No disks found by lsblk");
+        for disk in &disks {
+            assert!(disk.name.starts_with("/dev/"), "Disk name should start with /dev/");
+            assert!(!disk.size.is_empty(), "Disk size should not be empty");
+        }
     }
 }

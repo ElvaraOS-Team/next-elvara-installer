@@ -1,8 +1,8 @@
-import { Button, StandardListView, LineEdit, ComboBox, CheckBox, ProgressIndicator, ScrollView } from "std-widgets.slint";
+import { Button, StandardListView, LineEdit, TextEdit, ComboBox, CheckBox, ProgressIndicator, ScrollView } from "std-widgets.slint";
 
 export component MainWindow inherits Window {
-    width: 820px;
-    height: 640px;
+    width: 920px;
+    height: 680px;
     title: "ElvaraOS 安装程序";
 
     in-out property <int> current-page: 0;
@@ -12,6 +12,7 @@ export component MainWindow inherits Window {
     in-out property <bool> wifi-connecting: false;
     in-out property <string> selected-wifi-ssid;
     in-out property <string> wifi-password-input;
+    in-out property <[string]> wifi-list-ssids;
 
     in-out property <[StandardListViewItem]> disk-list-model;
     in-out property <int> disk-selected: -1;
@@ -32,7 +33,7 @@ export component MainWindow inherits Window {
     in-out property <bool> installing: false;
     in-out property <float> progress: 0;
     in-out property <string> step-text: "";
-    in-out property <string> log-text: "";
+    in-out property <string> install-log-text: "";
     in-out property <bool> install-success: false;
     in-out property <string> install-error: "";
 
@@ -66,6 +67,7 @@ export component MainWindow inherits Window {
     callback on-retry-network();
     callback on-connect-wifi();
     callback on-disk-page-shown();
+    callback on-disk-selected(int);
     callback on-part-page-shown();
     callback on-start-install();
     callback on-cancel-install();
@@ -73,348 +75,435 @@ export component MainWindow inherits Window {
 
     in-out property <string> part-size: "";
 
-    // ==================== WELCOME (page 0) ====================
+    // Welcome
     VerticalLayout {
         visible: current-page == 0;
         padding-left: 60px; padding-right: 60px;
         padding-top: 40px; padding-bottom: 40px;
-        spacing: 16px;
+        spacing: 0px;
 
-        Text { text: "欢迎安装 ElvaraOS！"; font-size: 24px; }
+        Rectangle { }
         Text {
-            text: "本向导将帮助你在计算机上安装 ElvaraOS 系统。\n在开始之前，请确保已连接互联网并接通电源。";
-            wrap: word-wrap;
+            text: "ElvaraOS";
+            font-size: 32px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            min-height: 72px;
+            max-height: 72px;
+            vertical-alignment: center;
         }
-
-        Rectangle {}
-
-        VerticalLayout { alignment: end; spacing: 8px;
-            HorizontalLayout { alignment: end; spacing: 8px;
-                Button {
-                    text: "退出";
-                    clicked => { on-quit(); }
-                }
-                Button {
-                    text: "下一步 →";
-                    clicked => { current-page = 1; on-goto-network(); }
-                }
+        Rectangle { min-height: 24px; max-height: 24px; }
+        Text {
+            text: "欢迎安装 ElvaraOS！";
+            font-size: 24px;
+            horizontal-alignment: center;
+            min-height: 36px;
+            max-height: 36px;
+        }
+        Rectangle { min-height: 16px; max-height: 16px; }
+        Text {
+            text: "ElvaraOS 将引导你安装系统到硬盘中。\n在开始之前，请确保电脑已经联网且网络畅通。";
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            min-height: 52px;
+            max-height: 52px;
+        }
+        Rectangle { }
+        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
+        Rectangle { min-height: 16px; max-height: 16px; }
+        HorizontalLayout {
+            min-height: 36px; max-height: 36px;
+            Button { text: "退出"; min-width: 96px; clicked => { on-quit(); } }
+            Rectangle { }
+            Button {
+                text: "下一步 →";
+                min-width: 96px;
+                clicked => { current-page = 1; on-goto-network(); }
             }
         }
     }
 
-    // ==================== NETWORK (page 1) ====================
+    // Network
     VerticalLayout {
         visible: current-page == 1;
         padding-left: 60px; padding-right: 60px;
         padding-top: 40px; padding-bottom: 40px;
         spacing: 12px;
 
-        Text { text: "网络环境检测"; font-size: 24px; }
-        Text { text: "安装需要互联网连接，请确保网络畅通。"; }
-
+        Text { text: "连接网络"; font-size: 24px; min-height: 36px; max-height: 36px; }
+        Text { text: "安装过程需要互联网连接，请选择可用网络。"; min-height: 24px; max-height: 24px; }
+        Rectangle { min-height: 8px; max-height: 8px; }
         Text {
             text: network-checking ? "正在检测网络连接..." :
-                 (network-connected ? "✓ 网络已连接" : "✗ 无法连接到互联网");
+                (network-connected ? "网络已连接，可以继续安装。" : "未连接到互联网，请选择 Wi-Fi 网络。 ");
             color: network-connected ? green : (network-checking ? gray : red);
+            min-height: 24px;
+            max-height: 24px;
         }
 
         VerticalLayout {
             visible: !network-connected && !network-checking;
-            spacing: 8px;
-
-            Text { text: "可用 Wi-Fi 网络："; }
+            spacing: 10px;
+            Text { text: "可用 Wi-Fi 网络："; min-height: 24px; max-height: 24px; }
             StandardListView {
                 model: wifi-list-model;
                 current-item-changed(index) => {
-                    if index >= 0 { selected-wifi-ssid = wifi-list-model[index].text; }
+                    if index >= 0 { selected-wifi-ssid = wifi-list-ssids[index]; }
                 }
-                height: 160px;
+                min-height: 160px;
+            }
+            GridLayout {
+                spacing: 10px;
+                Row {
+                    Text {
+                        text: "密码：";
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        min-width: 72px;
+                        max-width: 72px;
+                    }
+                    LineEdit {
+                        text <=> wifi-password-input;
+                        input-type: InputType.password;
+                        placeholder-text: "输入 Wi-Fi 密码";
+                        min-height: 32px;
+                        max-height: 32px;
+                    }
+                    Button {
+                        text: wifi-connecting ? "连接中..." : "连接";
+                        enabled: selected-wifi-ssid != "" && !wifi-connecting;
+                        clicked => { on-connect-wifi(); }
+                        min-width: 96px;
+                        max-width: 96px;
+                        min-height: 32px;
+                        max-height: 32px;
+                    }
+                }
             }
             HorizontalLayout {
-                spacing: 8px;
-                Text { text: "密码："; vertical-alignment: center; }
-                LineEdit {
-                    text <=> wifi-password-input;
-                    input-type: InputType.password;
-                    placeholder-text: "输入 Wi-Fi 密码";
-                }
+                min-height: 32px; max-height: 32px;
                 Button {
-                    text: wifi-connecting ? "连接中..." : "连接";
-                    enabled: selected-wifi-ssid != "" && !wifi-connecting;
-                    clicked => { on-connect-wifi(); }
+                    text: "重新扫描";
+                    min-width: 96px;
+                    max-width: 96px;
+                    clicked => { on-retry-network(); }
                 }
-            }
-            Button {
-                text: "重新扫描";
-                clicked => { on-retry-network(); }
+                Rectangle { }
             }
         }
 
-        VerticalLayout { alignment: end; spacing: 8px;
-            HorizontalLayout { alignment: end; spacing: 8px;
-                Button {
-                    text: "← 上一步";
-                    clicked => { current-page = 0; }
-                }
-                Button {
-                    text: "下一步 →";
-                    enabled: network-connected;
-                    clicked => { current-page = 2; on-disk-page-shown(); }
-                }
+        Rectangle { }
+        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
+        Rectangle { min-height: 8px; max-height: 8px; }
+        HorizontalLayout {
+            min-height: 36px; max-height: 36px;
+            Button { text: "← 上一步"; min-width: 96px; clicked => { current-page = 0; } }
+            Rectangle { }
+            Button {
+                text: "下一步 →";
+                min-width: 96px;
+                enabled: network-connected;
+                clicked => { current-page = 2; on-disk-page-shown(); }
             }
         }
     }
 
-    // ==================== DISK (page 2) ====================
+    // Disk
     VerticalLayout {
         visible: current-page == 2;
         padding-left: 60px; padding-right: 60px;
         padding-top: 40px; padding-bottom: 40px;
         spacing: 12px;
 
-        Text { text: "选择安装位置"; font-size: 24px; }
-        Text { text: "请选择要将系统安装到哪个磁盘。"; }
-
+        Text { text: "选择安装位置"; font-size: 24px; min-height: 36px; max-height: 36px; }
+        Text { text: "请选择要将系统安装到哪个磁盘。"; min-height: 24px; max-height: 24px; }
+        Rectangle { min-height: 8px; max-height: 8px; }
         StandardListView {
             model: disk-list-model;
-            current-item-changed(index) => { disk-selected = index; }
-            height: 180px;
-        }
-
-        VerticalLayout {
-            visible: part-list-model.length > 0;
-            spacing: 8px;
-            Text { text: "分区："; }
-            StandardListView {
-                model: part-list-model;
-                current-item-changed(index) => { part-selected = index; }
-                height: 140px;
+            current-item-changed(index) => {
+                disk-selected = index;
+                part-selected = -1;
+                on-disk-selected(index);
             }
+            min-height: 160px;
         }
-
-        VerticalLayout { alignment: end; spacing: 8px;
-            HorizontalLayout { alignment: end; spacing: 8px;
-                Button {
-                    text: "← 上一步";
-                    clicked => { current-page = 1; }
-                }
-                Button {
-                    text: "下一步 →";
-                    enabled: disk-selected >= 0;
-                    clicked => { current-page = 3; on-part-page-shown(); }
+        Text {
+            visible: part-list-model.length > 0;
+            text: "选择安装到哪个分区：";
+            min-height: 24px;
+            max-height: 24px;
+        }
+        StandardListView {
+            visible: part-list-model.length > 0;
+            model: part-list-model;
+            current-item-changed(index) => { part-selected = index; }
+            min-height: 100px;
+            max-height: 140px;
+        }
+        Rectangle { }
+        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
+        Rectangle { min-height: 8px; max-height: 8px; }
+        HorizontalLayout {
+            min-height: 36px; max-height: 36px;
+            Button { text: "← 上一步"; min-width: 96px; clicked => { current-page = 1; } }
+            Rectangle { }
+            Button {
+                text: "下一步 →";
+                min-width: 96px;
+                enabled: disk-selected >= 0 && (part-list-model.length == 0 || part-selected >= 0);
+                clicked => {
+                    if part-list-model.length > 0 && part-selected < part-list-model.length - 1 {
+                        current-page = 4;
+                    } else {
+                        current-page = 3;
+                    }
                 }
             }
         }
     }
 
-    // ==================== PARTITION SIZE (page 3) ====================
+    // Partition size
     VerticalLayout {
         visible: current-page == 3;
         padding-left: 60px; padding-right: 60px;
         padding-top: 40px; padding-bottom: 40px;
         spacing: 12px;
 
-        Text { text: "分配磁盘空间"; font-size: 24px; }
-        Text { text: "请输入根分区的大小（单位 GiB），留空则使用全部可用空间。"; }
-
-        HorizontalLayout {
-            spacing: 8px;
-            Text { text: "分区大小："; vertical-alignment: center; }
-            LineEdit {
-                text <=> part-size;
-                placeholder-text: "留空则使用全部空间";
-            }
-            Text { text: "GiB"; vertical-alignment: center; }
+        Text { text: "分配磁盘空间"; font-size: 24px; min-height: 36px; max-height: 36px; }
+        Text {
+            text: "输入要分配给系统的空间大小（单位 GiB），留空则使用全部可用空间。";
+            wrap: word-wrap;
+            min-height: 36px;
+            max-height: 36px;
         }
-
-        VerticalLayout { alignment: end; spacing: 8px;
-            HorizontalLayout { alignment: end; spacing: 8px;
-                Button {
-                    text: "← 上一步";
-                    clicked => { current-page = 2; }
+        Rectangle { min-height: 8px; max-height: 8px; }
+        GridLayout {
+            spacing: 14px;
+            min-height: 32px;
+            max-height: 32px;
+            Row {
+                Text {
+                    text: "分配大小（GiB）：";
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    min-width: 130px;
+                    max-width: 130px;
                 }
-                Button {
-                    text: "下一步 →";
-                    clicked => { current-page = 4; }
+                LineEdit {
+                    text <=> part-size;
+                    placeholder-text: "留空则使用全部空间";
+                    min-height: 32px;
+                    max-height: 32px;
                 }
             }
+        }
+        Rectangle { }
+        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
+        Rectangle { min-height: 8px; max-height: 8px; }
+        HorizontalLayout {
+            min-height: 36px; max-height: 36px;
+            Button { text: "← 上一步"; min-width: 96px; clicked => { current-page = 2; } }
+            Rectangle { }
+            Button { text: "下一步 →"; min-width: 96px; clicked => { current-page = 4; } }
         }
     }
 
-    // ==================== FILESYSTEM (page 4) ====================
+    // Filesystem
     VerticalLayout {
         visible: current-page == 4;
         padding-left: 60px; padding-right: 60px;
         padding-top: 40px; padding-bottom: 40px;
         spacing: 12px;
 
-        Text { text: "选择文件系统格式"; font-size: 24px; }
-        Text { text: "选择根分区使用的文件系统类型。"; }
-
-        VerticalLayout { spacing: 8px;
-            for idx in [0, 1, 2, 3] : Button {
-                text: fs-descriptions[idx];
-                clicked => { fs-index = idx; on-fs-selected(idx); }
+        Text { text: "选择文件系统格式"; font-size: 24px; min-height: 36px; max-height: 36px; }
+        Text { text: "选择根分区使用的文件系统类型。"; min-height: 24px; max-height: 24px; }
+        Rectangle { min-height: 8px; max-height: 8px; }
+        VerticalLayout {
+            spacing: 8px;
+            for fs[index] in fs-descriptions : Button {
+                text: (fs-index == index ? "●  " : "○  ") + fs;
+                clicked => { fs-index = index; on-fs-selected(index); }
+                min-height: 40px;
+                max-height: 40px;
             }
         }
-
-        VerticalLayout { alignment: end; spacing: 8px;
-            HorizontalLayout { alignment: end; spacing: 8px;
-                Button {
-                    text: "← 上一步";
-                    clicked => { current-page = 3; }
-                }
-                Button {
-                    text: "下一步 →";
-                    clicked => { current-page = 5; }
-                }
-            }
+        Rectangle { }
+        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
+        Rectangle { min-height: 8px; max-height: 8px; }
+        HorizontalLayout {
+            min-height: 36px; max-height: 36px;
+            Button { text: "← 上一步"; min-width: 96px; clicked => { current-page = 3; } }
+            Rectangle { }
+            Button { text: "下一步 →"; min-width: 96px; clicked => { current-page = 5; } }
         }
     }
 
-    // ==================== SYSTEM & USER CONFIG (page 5) ====================
+    // System and user configuration
     VerticalLayout {
         visible: current-page == 5;
         padding-left: 60px; padding-right: 60px;
         padding-top: 40px; padding-bottom: 40px;
         spacing: 12px;
 
-        Text { text: "系统配置"; font-size: 24px; }
-        Text { text: "设置系统参数并创建用户账户。"; }
-
+        Text { text: "系统配置"; font-size: 24px; min-height: 36px; max-height: 36px; }
+        Text { text: "设置系统参数并创建用户账户。"; min-height: 24px; max-height: 24px; }
+        Rectangle { min-height: 8px; max-height: 8px; }
         ScrollView {
-            width: 100%; height: 320px;
-
-            VerticalLayout { spacing: 10px;
-                Text { text: "系统设置"; font-size: 18px; }
-                GridLayout { spacing: 14px;
+            width: 100%;
+            VerticalLayout {
+                spacing: 14px;
+                Text { text: "系统设置"; font-size: 18px; min-height: 28px; max-height: 28px; }
+                GridLayout {
+                    spacing: 14px;
                     Row {
-                        Text { text: "时区："; vertical-alignment: center; }
-                        ComboBox {
-                            current-index: timezone-index;
-                            model: timezone-list;
-                        }
+                        Text { text: "时区："; horizontal-alignment: right; vertical-alignment: center; min-width: 110px; max-width: 110px; }
+                        ComboBox { current-index <=> timezone-index; model: timezone-list; min-height: 32px; max-height: 32px; }
                     }
                     Row {
-                        Text { text: "键盘布局："; vertical-alignment: center; }
-                        ComboBox {
-                            current-index: kb-layout-index;
-                            model: kb-layout-list;
-                        }
+                        Text { text: "键盘布局："; horizontal-alignment: right; vertical-alignment: center; min-width: 110px; max-width: 110px; }
+                        ComboBox { current-index <=> kb-layout-index; model: kb-layout-list; min-height: 32px; max-height: 32px; }
                     }
                     Row {
-                        Text { text: "设备名称："; vertical-alignment: center; }
-                        LineEdit { text <=> hostname; }
+                        Text { text: "设备名称："; horizontal-alignment: right; vertical-alignment: center; min-width: 110px; max-width: 110px; }
+                        LineEdit { text <=> hostname; min-height: 32px; max-height: 32px; }
                     }
                 }
-
-                Text { text: "用户账户"; font-size: 18px; }
-                GridLayout { spacing: 14px;
-                    Row {
-                        Text { text: "用户名："; vertical-alignment: center; }
-                        LineEdit { text <=> username; placeholder-text: "小写字母、数字、下划线"; }
-                    }
-                    Row {
-                        Text { text: "密码："; vertical-alignment: center; }
-                        LineEdit { text <=> password; input-type: InputType.password; placeholder-text: "设置密码"; }
-                    }
-                    Row {
-                        Text { text: "确认密码："; vertical-alignment: center; }
-                        LineEdit { text <=> password-confirm; input-type: InputType.password; placeholder-text: "再次输入密码"; }
-                    }
-                }
-
                 CheckBox {
                     checked <=> use-mirrors;
                     text: "配置国内镜像源（reflector）";
+                    min-height: 32px;
+                    max-height: 32px;
+                }
+                Rectangle { min-height: 8px; max-height: 8px; }
+                Text { text: "创建用户"; font-size: 18px; min-height: 28px; max-height: 28px; }
+                Text { text: "请创建你的个人账户。"; min-height: 24px; max-height: 24px; }
+                GridLayout {
+                    spacing: 14px;
+                    Row {
+                        Text { text: "用户名："; horizontal-alignment: right; vertical-alignment: center; min-width: 110px; max-width: 110px; }
+                        LineEdit { text <=> username; placeholder-text: "小写字母、数字、下划线"; min-height: 32px; max-height: 32px; }
+                    }
+                    Row {
+                        Text { text: "密码："; horizontal-alignment: right; vertical-alignment: center; min-width: 110px; max-width: 110px; }
+                        LineEdit { text <=> password; input-type: InputType.password; placeholder-text: "设置密码"; min-height: 32px; max-height: 32px; }
+                    }
+                    Row {
+                        Text { text: "确认密码："; horizontal-alignment: right; vertical-alignment: center; min-width: 110px; max-width: 110px; }
+                        LineEdit { text <=> password-confirm; input-type: InputType.password; placeholder-text: "再次输入密码"; min-height: 32px; max-height: 32px; }
+                    }
                 }
             }
         }
-
-        VerticalLayout { alignment: end; spacing: 8px;
-            HorizontalLayout { alignment: end; spacing: 8px;
-                Button {
-                    text: "← 上一步";
-                    clicked => { current-page = 4; }
-                }
-                Button {
-                    text: "开始安装";
-                    enabled: username != "" && password != "" && password == password-confirm && hostname != "";
-                    clicked => { current-page = 6; on-start-install(); }
-                }
+        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
+        Rectangle { min-height: 8px; max-height: 8px; }
+        HorizontalLayout {
+            min-height: 36px; max-height: 36px;
+            Button { text: "← 上一步"; min-width: 96px; clicked => { current-page = 4; } }
+            Rectangle { }
+            Button {
+                text: "开始安装";
+                min-width: 96px;
+                enabled: username != "" && password != "" && password == password-confirm && hostname != "";
+                clicked => { current-page = 6; on-start-install(); }
             }
         }
     }
 
-    // ==================== INSTALL (page 6) ====================
+    // Installing
     VerticalLayout {
         visible: current-page == 6;
         padding-left: 60px; padding-right: 60px;
         padding-top: 40px; padding-bottom: 40px;
-        spacing: 12px;
+        spacing: 16px;
 
-        Text { text: "正在安装 ElvaraOS"; font-size: 24px; }
-        Text { text: step-text; wrap: word-wrap; }
-
-        ProgressIndicator { progress: progress; height: 8px; }
-
-        Rectangle {
-            height: 280px;
-            border-radius: 8px;
-            background: #1e1e1e;
-            ScrollView {
-                width: 100%; height: 100%;
-                Text {
-                    text: log-text;
-                    color: #d4d4d4;
-                    font-size: 12px;
-                }
-            }
+        Text {
+            text: "正在安装 ElvaraOS";
+            font-size: 24px;
+            horizontal-alignment: center;
+            min-height: 36px;
+            max-height: 36px;
         }
-
-        VerticalLayout { alignment: end; spacing: 8px;
-            HorizontalLayout { alignment: end; spacing: 8px;
-                Button {
-                    text: "取消安装";
-                    visible: installing;
-                    clicked => { on-cancel-install(); }
-                }
+        Text {
+            text: step-text;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            min-height: 30px;
+            max-height: 30px;
+        }
+        TextEdit {
+            text: install-log-text;
+            read-only: true;
+            vertical-stretch: 1;
+        }
+        ProgressIndicator { progress: progress; min-height: 8px; max-height: 8px; }
+        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
+        Rectangle { min-height: 8px; max-height: 8px; }
+        HorizontalLayout {
+            min-height: 36px; max-height: 36px;
+            Button {
+                text: "取消安装";
+                visible: installing;
+                min-width: 96px;
+                clicked => { on-cancel-install(); }
             }
+            Rectangle { }
         }
     }
 
-    // ==================== COMPLETE (page 7) ====================
+    // Complete
     VerticalLayout {
         visible: current-page == 7;
         padding-left: 60px; padding-right: 60px;
         padding-top: 40px; padding-bottom: 40px;
-        spacing: 16px;
-        alignment: center;
+        spacing: 0px;
 
+        Rectangle { }
         Text {
-            text: install-success ? "安装完成" : "安装失败";
+            text: install-success ? "✓" : "!";
+            font-size: 48px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            min-height: 80px;
+            max-height: 80px;
+        }
+        Rectangle { min-height: 20px; max-height: 20px; }
+        Text {
+            text: install-success ? "安装完成！" : "安装失败";
             font-size: 24px;
             horizontal-alignment: center;
+            min-height: 36px;
+            max-height: 36px;
         }
+        Rectangle { min-height: 16px; max-height: 16px; }
         Text {
-            text: install-success ? "ElvaraOS 已成功安装到硬盘中。\n现在可以重启系统以进入 ElvaraOS。" : install-error;
+            text: install-success
+                ? "ElvaraOS 已经安装到您的硬盘中。\n现在可以重启进入新系统。"
+                : install-error;
             horizontal-alignment: center;
             wrap: word-wrap;
+            min-height: 64px;
+            max-height: 64px;
         }
-
-        VerticalLayout { alignment: end; spacing: 8px;
-            HorizontalLayout { alignment: center; spacing: 8px;
-                Button {
-                    text: install-success ? "重启系统" : "退出";
-                    clicked => {
-                        if (install-success) { on-reboot(); }
-                        else { on-quit(); }
-                    }
+        Rectangle { }
+        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
+        Rectangle { min-height: 16px; max-height: 16px; }
+        HorizontalLayout {
+            min-height: 36px; max-height: 36px;
+            Button {
+                text: install-success ? "退出安装程序" : "返回上一步";
+                min-width: 110px;
+                clicked => {
+                    if (install-success) { on-quit(); }
+                    else { current-page = 5; }
                 }
-                Button {
-                    text: "返回上一步";
-                    visible: !install-success;
-                    clicked => { current-page = 5; }
+            }
+            Rectangle { }
+            Button {
+                text: install-success ? "重启系统" : "退出";
+                min-width: 96px;
+                clicked => {
+                    if (install-success) { on-reboot(); }
+                    else { on-quit(); }
                 }
             }
         }

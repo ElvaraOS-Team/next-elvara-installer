@@ -1,9 +1,9 @@
-use std::os::unix::fs::PermissionsExt;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 
+use log::{error, info, warn};
 use slint::{Model, ModelRc, SharedString, StandardListViewItem, VecModel};
 
 slint::include_modules!();
@@ -15,21 +15,25 @@ mod system;
 mod util;
 
 fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .format_timestamp_millis()
+        .init();
+
     // 注：不重新以 root 执行，GUI 不含特权操作。
     // 所有 disk/system 操作都内部调用 sudo。
     if let Err(e) = util::ensure_tools() {
-        eprintln!("{}", e);
+        error!(target: "installer::startup", "required tool check failed: {e:#}");
         std::process::exit(1);
     }
     run_gui();
 }
 
-fn append_log(weak: &slint::Weak<MainWindow>, msg: &str) {
-    let msg = msg.to_string();
-    let _ = weak.upgrade_in_event_loop(move |win| {
-        let prev = win.get_log_text().to_string();
-        win.set_log_text(format!("{}{}\n", prev, msg).into());
-    });
+fn append_log(_weak: &slint::Weak<MainWindow>, msg: &str) {
+    info!(target: "installer", "{msg}");
+}
+
+fn append_network_log(_weak: &slint::Weak<MainWindow>, msg: &str) {
+    info!(target: "installer::network", "{msg}");
 }
 
 fn run_gui() {
@@ -50,7 +54,7 @@ fn run_gui() {
     ui.on_on_goto_network({
         let weak = weak.clone();
         move || {
-            append_log(&weak, "切换到网络检测页面");
+            append_network_log(&weak, "切换到网络检测页面");
             let w = weak.clone();
             thread::spawn(move || check_network_loop(w));
         }
@@ -59,7 +63,7 @@ fn run_gui() {
     ui.on_on_retry_network({
         let weak = weak.clone();
         move || {
-            append_log(&weak, "重新检测网络");
+            append_network_log(&weak, "重新检测网络");
             let w = weak.clone();
             thread::spawn(move || check_network_loop(w));
         }
@@ -68,25 +72,26 @@ fn run_gui() {
     ui.on_on_connect_wifi({
         let weak = weak.clone();
         move || {
-            append_log(&weak, "开始连接 Wi-Fi");
+            append_network_log(&weak, "开始连接 Wi-Fi...");
             let weak = weak.clone();
             let w2 = weak.clone();
             weak.upgrade_in_event_loop(move |win| {
                 let ssid = win.get_selected_wifi_ssid().to_string();
                 let pass = win.get_wifi_password_input().to_string();
                 win.set_wifi_connecting(true);
+                append_network_log(&w2, &format!("正在连接 {}...", ssid));
                 thread::spawn(move || {
                     match util::connect_wifi(&ssid, &pass) {
                         Ok(()) => {
-                            append_log(&w2, &format!("Wi-Fi {} 连接成功", ssid));
+                            append_network_log(&w2, &format!("Wi-Fi {} 连接成功", ssid));
+                            append_network_log(&w2, "等待网络就绪...");
                             thread::sleep(std::time::Duration::from_secs(3));
                             check_network_loop(w2);
                         }
                         Err(e) => {
+                            append_network_log(&w2, &format!("连接失败: {}", e));
                             w2.upgrade_in_event_loop(move |win| {
                                 win.set_wifi_connecting(false);
-                                let prev = win.get_log_text().to_string();
-                                win.set_log_text(format!("{}连接失败: {}\n", prev, e).into());
                             }).ok();
                         }
                     }
@@ -101,7 +106,14 @@ fn run_gui() {
             append_log(&weak, "切换到磁盘选择页面，正在扫描磁盘...");
             let weak = weak.clone();
             thread::spawn(move || {
-                let disks = efi::get_disk_data().unwrap_or_default();
+                let disks = match efi::get_disk_data() {
+                    Ok(disks) => disks,
+                    Err(e) => {
+                        error!(target: "installer::disk", "failed to scan disks: {e:#}");
+                        return;
+                    }
+                };
+                info!(target: "installer::disk", "found {} disk(s)", disks.len());
                 let items: Vec<StandardListViewItem> = disks
                     .iter()
                     .map(|d| {
@@ -119,22 +131,30 @@ fn run_gui() {
                 weak.upgrade_in_event_loop(move |win| {
                     let model = ModelRc::from(Rc::new(VecModel::from(items)));
                     win.set_disk_list_model(model);
+                    win.set_disk_selected(-1);
+                    win.set_part_list_model(ModelRc::default());
+                    win.set_part_selected(-1);
                 }).ok();
             });
         }
     });
 
-    ui.on_on_part_page_shown({
+    ui.on_on_disk_selected({
         let weak = weak.clone();
-        move || {
-            append_log(&weak, "切换到分区设置页面");
+        move |idx| {
+            info!(target: "installer::disk", "selected disk index {idx}; loading partitions");
             let weak = weak.clone();
-            weak.upgrade_in_event_loop(move |win| {
-                let idx = win.get_disk_selected();
+            thread::spawn(move || {
                 if idx < 0 {
                     return;
                 }
-                let disks = efi::get_disk_data().unwrap_or_default();
+                let disks = match efi::get_disk_data() {
+                    Ok(disks) => disks,
+                    Err(e) => {
+                        error!(target: "installer::disk", "failed to load partitions: {e:#}");
+                        return;
+                    }
+                };
                 if let Some(disk) = disks.get(idx as usize) {
                     let mut items: Vec<StandardListViewItem> = Vec::new();
                     for child in &disk.children {
@@ -148,15 +168,21 @@ fn run_gui() {
                             "/dev/{}  ({} fs: {})", name, child.size, fs
                         ))));
                     }
-                    let last_label = if disk.children.is_empty() { "清空磁盘并自动分区" } else { "清空磁盘重装" };
-                    items.push(StandardListViewItem::from(SharedString::from(last_label)));
-                    let model = ModelRc::from(Rc::new(VecModel::from(items)));
-                    win.set_part_list_model(model);
-                    win.set_part_selected(-1);
+                    if !disk.children.is_empty() {
+                        items.push(StandardListViewItem::from(SharedString::from("清空磁盘重装")));
+                    }
+                    info!(target: "installer::disk", "disk {} has {} partition(s)", disk.name, disk.children.len());
+                    weak.upgrade_in_event_loop(move |win| {
+                        let model = ModelRc::from(Rc::new(VecModel::from(items)));
+                        win.set_part_list_model(model);
+                        win.set_part_selected(-1);
+                    }).ok();
                 }
-            }).ok();
+            });
         }
     });
+
+    ui.on_on_part_page_shown(move || {});
 
     ui.on_on_fs_selected(move |_idx| {});
 
@@ -166,10 +192,42 @@ fn run_gui() {
         move || {
             append_log(&weak, "开始安装");
             cancel.store(false, Ordering::Relaxed);
+            let Some(win) = weak.upgrade() else {
+                error!(target: "installer::config", "main window was destroyed before configuration could be read");
+                return;
+            };
+            let config = match build_config(&win) {
+                Ok(config) => config,
+                Err(message) => {
+                    error!(target: "installer::config", "{message}");
+                    win.set_installing(false);
+                    win.set_install_success(false);
+                    win.set_install_error(message.into());
+                    win.set_current_page(7);
+                    return;
+                }
+            };
+            win.set_installing(true);
+            win.set_install_log_text("".into());
+            info!(
+                target: "installer::config",
+                "configuration accepted: disk={}, filesystem={}, hostname={}, timezone={}, keyboard={}, user={}, mirrors={}",
+                config.disk_name,
+                config.fs_type,
+                config.hostname,
+                config.timezone,
+                config.kb_layout,
+                config.username,
+                config.use_mirrors
+            );
             let weak = weak.clone();
             let c = cancel.clone();
             thread::spawn(move || {
-                let result = run_install(weak.clone(), c);
+                let result = run_install(config, weak.clone(), c);
+                match &result {
+                    Ok(()) => info!(target: "installer::install", "installation completed successfully"),
+                    Err(e) => error!(target: "installer::install", "installation failed: {e}"),
+                }
                 weak.upgrade_in_event_loop(move |win| {
                     win.set_installing(false);
                     match result {
@@ -209,23 +267,31 @@ fn run_gui() {
 }
 
 fn check_network_loop(weak: slint::Weak<MainWindow>) {
-    append_log(&weak, "正在检测网络连接...");
+    append_network_log(&weak, "正在检测网络连接...");
     let connected = util::check_network();
-    append_log(&weak, if connected { "网络已连接" } else { "网络不可达" });
+    append_network_log(&weak, if connected { "网络已连接" } else { "网络不可达" });
     let weak2 = weak.clone();
     weak.upgrade_in_event_loop(move |win| {
         win.set_network_checking(false);
         win.set_network_connected(connected);
-        let prev = win.get_log_text().to_string();
         if connected {
-            win.set_log_text(format!("{}✓ 网络连接正常\n", prev).into());
+            append_network_log(&weak2, "✓ 网络连接正常");
         } else {
-            win.set_log_text(format!("{}未检测到网络连接，正在扫描 Wi-Fi...\n", prev).into());
+            append_network_log(&weak2, "未检测到网络连接，正在扫描 Wi-Fi...");
             thread::spawn(move || {
-                let networks = util::scan_wifi().unwrap_or_default();
+                let networks = match util::scan_wifi() {
+                    Ok(networks) => networks,
+                    Err(e) => {
+                        error!(target: "installer::network", "Wi-Fi scan failed: {e:#}");
+                        Vec::new()
+                    }
+                };
+                append_network_log(&weak2, &format!("扫描到 {} 个 Wi-Fi 网络", networks.len()));
+                let mut ssids: Vec<SharedString> = Vec::new();
                 let items: Vec<StandardListViewItem> = networks
                     .iter()
                     .map(|(ssid, sec)| {
+                        ssids.push(SharedString::from(ssid.as_str()));
                         let sec_str = if sec.is_empty() || sec == "--" {
                             "开放"
                         } else {
@@ -237,6 +303,8 @@ fn check_network_loop(weak: slint::Weak<MainWindow>) {
                 weak2.upgrade_in_event_loop(move |win| {
                     let model = ModelRc::from(Rc::new(VecModel::from(items)));
                     win.set_wifi_list_model(model);
+                    let ssid_model = ModelRc::from(Rc::new(VecModel::from(ssids)));
+                    win.set_wifi_list_ssids(ssid_model);
                 }).ok();
             });
         }
@@ -256,13 +324,15 @@ struct InstallConfig {
     use_mirrors: bool,
 }
 
-fn build_config(win: &MainWindow) -> Option<InstallConfig> {
+fn build_config(win: &MainWindow) -> Result<InstallConfig, String> {
     let disk_idx = win.get_disk_selected();
     if disk_idx < 0 {
-        return None;
+        return Err("未选择目标磁盘".into());
     }
-    let disks = efi::get_disk_data().ok()?;
-    let disk = disks.get(disk_idx as usize)?;
+    let disks = efi::get_disk_data().map_err(|e| format!("无法读取磁盘信息: {e:#}"))?;
+    let disk = disks
+        .get(disk_idx as usize)
+        .ok_or_else(|| format!("目标磁盘索引无效: {disk_idx}"))?;
 
     let part_selected = win.get_part_selected() as usize;
     let has_children = !disk.children.is_empty();
@@ -284,7 +354,7 @@ fn build_config(win: &MainWindow) -> Option<InstallConfig> {
     let kb_idx = win.get_kb_layout_index() as usize;
     let kb_layout = kb_items.get(kb_idx).map(|s| s.to_string()).unwrap_or_else(|| "us".into());
 
-    Some(InstallConfig {
+    Ok(InstallConfig {
         disk_name: disk.name.clone(),
         boot_mode: efi::get_boot_mode(),
         use_existing_index,
@@ -300,27 +370,20 @@ fn build_config(win: &MainWindow) -> Option<InstallConfig> {
 
 type ProgressFn = Box<dyn Fn(f32, String, String) + Send>;
 
-fn read_config(weak: &slint::Weak<MainWindow>) -> Option<InstallConfig> {
-    let result = Arc::new(std::sync::Mutex::new(None));
-    let result_clone = result.clone();
-    weak.upgrade_in_event_loop(move |win| {
-        *result_clone.lock().unwrap() = build_config(&win);
-    })
-    .ok()?;
-    Arc::try_unwrap(result).ok()?.into_inner().ok()?
-}
-
-fn run_install(weak: slint::Weak<MainWindow>, cancel: Arc<AtomicBool>) -> Result<(), String> {
-    let config = read_config(&weak).ok_or("无效的配置")?;
-
+fn run_install(
+    config: InstallConfig,
+    weak: slint::Weak<MainWindow>,
+    cancel: Arc<AtomicBool>,
+) -> Result<(), String> {
     let cb: ProgressFn = Box::new({
         let weak = weak.clone();
         move |pct: f32, step: String, log: String| {
+            info!(target: "installer::install", "progress={:.0}% step={} detail={}", pct * 100.0, step, log);
             let _ = weak.upgrade_in_event_loop(move |win| {
                 win.set_progress(pct);
                 win.set_step_text(step.into());
-                let prev = win.get_log_text().to_string();
-                win.set_log_text(format!("{}{}\n", prev, log).into());
+                let previous = win.get_install_log_text();
+                win.set_install_log_text(format!("{}{}\n", previous, log).into());
             });
         }
     });
@@ -363,16 +426,19 @@ fn do_install(
     progress(0.15, "挂载文件系统...".into(), "挂载分区...".into());
     disk::mount_disk(&disk_root, disk_efi.as_deref()).map_err(|e| e.to_string())?;
 
-    progress(
-        0.20,
-        "安装基础系统...".into(),
-        "开始 pacstrap 安装基础系统...".into(),
-    );
     if config.use_mirrors {
         progress(0.20, "配置镜像源...".into(), "配置国内镜像源...".into());
-        let _ = system::configure_mirrors();
+        if let Err(e) = system::configure_mirrors() {
+            warn!(target: "installer::install", "mirror configuration failed; continuing with existing mirrors: {e:#}");
+        }
     }
+    progress(
+        0.25,
+        "安装基础系统...".into(),
+        "正在运行 pacstrap 安装基础系统...".into(),
+    );
     system::install_base("/mnt").map_err(|e| e.to_string())?;
+    progress(0.45, "生成 fstab...".into(), "正在生成文件系统挂载配置...".into());
     system::generate_fstab("/mnt").map_err(|e| e.to_string())?;
 
     if cancel.load(Ordering::Relaxed) {
@@ -382,15 +448,16 @@ fn do_install(
     progress(0.50, "配置系统...".into(), "配置系统区域设置...".into());
     system::write_system_file("/mnt", "/etc/locale.gen", "zh_CN.UTF-8 UTF-8\n")
         .map_err(|e| e.to_string())?;
-    let _ = system::chroot(&["locale-gen"]);
+    system::chroot(&["locale-gen"]).map_err(|e| e.to_string())?;
     system::write_system_file("/mnt", "/etc/locale.conf", "LANG=zh_CN.UTF-8\n")
         .map_err(|e| e.to_string())?;
-    let _ = system::chroot(&[
+    system::chroot(&[
         "ln",
         "-sf",
         &format!("/usr/share/zoneinfo/{}", config.timezone),
         "/etc/localtime",
-    ]);
+    ])
+    .map_err(|e| e.to_string())?;
     system::write_system_file("/mnt", "/etc/hostname", &format!("{}\n", config.hostname))
         .map_err(|e| e.to_string())?;
     system::write_system_file(
@@ -417,24 +484,23 @@ fn do_install(
         .map_err(|e| e.to_string())?;
     system::write_system_file("/mnt", "/etc/sudoers.d/wheel", "%wheel ALL=(ALL:ALL) ALL\n")
         .map_err(|e| e.to_string())?;
-    let _ = std::fs::set_permissions(
-        "/mnt/etc/sudoers.d/wheel",
-        std::fs::Permissions::from_mode(0o440),
-    );
+    system::chroot(&["chmod", "0440", "/etc/sudoers.d/wheel"])
+        .map_err(|e| format!("无法设置 sudoers 权限: {e}"))?;
 
     progress(
         0.70,
         "启用 NetworkManager...".into(),
         "启用 NetworkManager...".into(),
     );
-    let _ = system::chroot(&["systemctl", "enable", "NetworkManager"]);
+    system::chroot(&["systemctl", "enable", "NetworkManager"])
+        .map_err(|e| e.to_string())?;
 
     progress(
         0.75,
         "重建 initramfs...".into(),
         "重建 initramfs...".into(),
     );
-    system::regenerate_initramfs();
+    system::regenerate_initramfs().map_err(|e| e.to_string())?;
 
     progress(
         0.80,
@@ -457,12 +523,18 @@ fn do_install(
     system::chroot(&["grub-mkconfig", "-o", "/boot/grub/grub.cfg"])
         .map_err(|e| e.to_string())?;
 
-    progress(
-        0.90,
-        "执行自定义操作...".into(),
-        "执行自定义安装步骤...".into(),
-    );
-    custom::run("/mnt", &config.password);
+    match custom::run("/mnt", &config.password).map_err(|e| format!("自定义操作失败: {e}"))? {
+        true => progress(
+            0.90,
+            "自定义操作已完成".into(),
+            "自定义安装步骤执行完成。".into(),
+        ),
+        false => progress(
+            0.90,
+            "跳过自定义操作".into(),
+            "未配置自定义安装操作，已跳过。".into(),
+        ),
+    }
 
     progress(
         0.95,

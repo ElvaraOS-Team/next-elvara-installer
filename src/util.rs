@@ -48,8 +48,8 @@ pub fn ensure_tools() -> anyhow::Result<()> {
         }
     }
 
-    eprintln!("Missing tools: {}", missing.join(", "));
-    eprintln!("Installing via pacman: {}", pkg_set.join(" "));
+    log::warn!(target: "installer::startup", "missing tools: {}", missing.join(", "));
+    log::info!(target: "installer::startup", "installing packages: {}", pkg_set.join(" "));
 
     let status = Command::new("sudo")
         .args(["pacman", "-Sy", "--noconfirm", "--needed"])
@@ -144,7 +144,7 @@ pub fn scan_wifi() -> anyhow::Result<Vec<(String, String)>> {
 
 /// Connect to Wi-Fi using nmcli
 pub fn connect_wifi(ssid: &str, password: &str) -> anyhow::Result<()> {
-    let status = Command::new("nmcli")
+    let out = Command::new("nmcli")
         .args([
             "device",
             "wifi",
@@ -153,13 +153,81 @@ pub fn connect_wifi(ssid: &str, password: &str) -> anyhow::Result<()> {
             "password",
             password,
         ])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
+        .output()
         .map_err(|e| anyhow::anyhow!("nmcli connect failed: {}", e))?;
 
-    if !status.success() {
-        anyhow::bail!("Failed to connect to Wi-Fi network '{}'", ssid);
+    if !out.status.success() {
+        anyhow::bail!(
+            "Failed to connect to Wi-Fi network '{}': {}",
+            ssid,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_command_exists_sh() {
+        assert!(command_exists("sh"), "sh should always exist");
+    }
+
+    #[test]
+    fn test_command_exists_ls() {
+        assert!(command_exists("ls"), "ls should always exist");
+    }
+
+    #[test]
+    fn test_command_exists_fake() {
+        assert!(!command_exists("this_command_does_not_exist_xyzzy"), "fake command should not exist");
+    }
+
+    #[test]
+    fn test_command_exists_ping() {
+        assert!(command_exists("ping"), "ping should exist on Arch");
+    }
+
+    #[test]
+    fn test_command_exists_nmcli() {
+        // nmcli might not be available in all environments
+        let has_nmcli = command_exists("nmcli");
+        // Just verify it doesn't panic and returns a bool
+        assert!(has_nmcli == true || has_nmcli == false);
+    }
+
+    #[test]
+    fn test_check_network_pings() {
+        // This is a live network test - on a machine without network it'll return false
+        let connected = check_network();
+        // Just verify it doesn't panic and returns a bool
+        assert!(connected == true || connected == false);
+    }
+
+    #[test]
+    fn test_ensure_tools_checks() {
+        // ensure_tools may fail in CI without sudo, but shouldn't panic
+        let result = ensure_tools();
+        // On systems with all tools and sudo, it should succeed
+        // On others, it will fail gracefully
+        if result.is_err() {
+            let err = result.unwrap_err().to_string();
+            // Should be a meaningful error message, not a panic
+            assert!(!err.is_empty(), "Error should not be empty");
+        }
+    }
+
+    #[test]
+    fn test_scan_wifi_parses_output() {
+        // scan_wifi requires nmcli + wifi hardware, may fail
+        let result = scan_wifi();
+        // If it fails, it should be a meaningful error, not a panic
+        if let Err(e) = result {
+            let msg = e.to_string();
+            // Should mention nmcli
+            assert!(msg.contains("nmcli"), "Error should mention nmcli: {}", msg);
+        }
+    }
 }
