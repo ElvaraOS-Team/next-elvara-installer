@@ -98,12 +98,98 @@ pub fn install_base(mount_point: &str, fs: &str) -> anyhow::Result<()> {
         "btrfs" => args.push("btrfs-progs"),
         _ => anyhow::bail!("不支持的文件系统"),
     }
-    for attempt in 1..=3 {
-        match sudo(&args) {
-            Ok(()) => return Ok(()),
-            Err(e) if attempt == 3 => return Err(e),
-            Err(_) => std::thread::sleep(std::time::Duration::from_secs(10)),
+    download("", || sudo(&args))
+}
+
+pub(crate) fn transfer_error(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    [
+        "operation too slow",
+        "failed retrieving file",
+        "failed to retrieve some files",
+        "could not retrieve some files",
+        "无法获取某些文件",
+        "获取文件失败",
+        "connection timed out",
+    ]
+    .iter()
+    .any(|msg| lower.contains(msg))
+}
+
+fn reorder(text: &str, error: &str, cn: bool) -> Option<String> {
+    let mut lines: Vec<_> = text.lines().collect();
+    let mut active = !cn;
+    let mut servers = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            active = cn && line == "[archlinuxcn]";
+        }
+        if !active {
+            continue;
+        }
+        if let Some(url) = line.strip_prefix("Server = https://") {
+            let host = url.split('/').next().unwrap();
+            let failed = error.lines().any(|l| transfer_error(l) && l.contains(host));
+            servers.push((i, failed));
         }
     }
+    let mut sorted = servers.clone();
+    sorted.sort_by_key(|s| s.1);
+    if sorted == servers {
+        return None;
+    }
+    let original = lines.clone();
+    for ((i, _), (j, _)) in servers.into_iter().zip(sorted) {
+        lines[i] = original[j];
+    }
+    Some(lines.join("\n") + "\n")
+}
+
+pub fn download(root: &str, mut run: impl FnMut() -> anyhow::Result<()>) -> anyhow::Result<()> {
+    for attempt in 1..=3 {
+        let Err(e) = run() else { return Ok(()) };
+        let error = e.to_string();
+        if attempt == 3 || !transfer_error(&error) {
+            return Err(e);
+        }
+        for path in ["/etc/pacman.d/mirrorlist", "/etc/pacman.conf"] {
+            let file = format!("{root}{path}");
+            if std::path::Path::new(&file).is_symlink() {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            if let Some(new) = reorder(&text, &error, path.ends_with(".conf")) {
+                write_system_file(root, path, &new)?;
+                crate::disk::log(format!("{file} 已降低故障镜像优先级\n"));
+            }
+        }
+        crate::disk::log(format!("下载失败，等待重试（第 {} / 3 次）\n", attempt + 1));
+        std::thread::sleep(std::time::Duration::from_secs(5 * attempt));
+    }
     unreachable!()
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+    #[test]
+    fn slow_mirror() {
+        let err = "错误：无法从 mirrors.bfsu.edu.cn : Operation too slow 获取文件 opencc";
+        let a = "Server = https://mirrors.bfsu.edu.cn/archlinux\n";
+        let b = "Server = https://mirrors.aliyun.com/archlinux\n";
+        assert_eq!(
+            reorder(&format!("{a}{b}"), err, false),
+            Some(format!("{b}{a}"))
+        );
+        assert_eq!(reorder(a, err, false), None);
+        let conf = format!("[archlinuxcn]\n{a}{b}[shorin-arch]\n{a}");
+        assert_eq!(
+            reorder(&conf, err, true),
+            Some(format!("[archlinuxcn]\n{b}{a}[shorin-arch]\n{a}"))
+        );
+        assert!(!transfer_error("invalid signature"));
+    }
 }

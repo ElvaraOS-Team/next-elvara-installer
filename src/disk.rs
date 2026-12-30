@@ -9,7 +9,7 @@ pub fn log_to(f: impl Fn(String) + 'static) {
         let _ = slot.set(Box::new(f));
     });
 }
-fn log(line: String) {
+pub(crate) fn log(line: String) {
     LOG.with(|slot| match slot.get() {
         Some(f) => f(line),
         None => eprintln!("{line}"),
@@ -44,7 +44,7 @@ pub fn sudo(args: &[&str]) -> anyhow::Result<()> {
         let line: String = line.chars().take(600).collect();
         batch.push_str(&line);
         batch.push('\n');
-        if recent.len() == 6 {
+        if recent.len() == 24 {
             recent.pop_front();
         }
         recent.push_back(line);

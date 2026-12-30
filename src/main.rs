@@ -436,7 +436,12 @@ fn start(w: &MainWindow, config: InstallConfig, cancel: Arc<AtomicBool>) {
             win.set_success(result.is_ok());
             win.set_notice("".into());
             if let Err(e) = result {
-                win.set_notice(e.lines().next().unwrap_or_default().into());
+                let reason = e
+                    .lines()
+                    .find(|line| system::transfer_error(line))
+                    .or_else(|| e.lines().find(|line| !line.is_empty()))
+                    .unwrap_or_default();
+                win.set_notice(reason.chars().take(160).collect::<String>().into());
                 append(&win, &e);
                 win.set_step_text("已停止".into());
             }
@@ -603,12 +608,24 @@ fn do_install(
         custom::run(config, progress, cancel).map_err(|e| format!("{e:#}"))?;
         Ok(())
     })();
-    progress(0.95, "卸载文件系统...".into(), "卸载文件系统...".into());
-    if let Err(e) = disk::sudo(&["umount", "-R", "/mnt"]) {
-        return Err(format!(
-            "{} 卸载 /mnt 失败：{e}",
-            result.err().unwrap_or_default()
-        ));
+    if result.is_ok() {
+        progress(0.95, "卸载文件系统...".into(), "卸载文件系统...".into());
+    } else {
+        disk::log("安装中止，正在清理挂载点...\n".into());
+    }
+    for attempt in 1..=3 {
+        let Err(e) = disk::sudo(&["umount", "-R", "/mnt"]) else {
+            break;
+        };
+        let msg = e.to_string();
+        if attempt == 3 || !(msg.contains("目标忙") || msg.contains("target is busy")) {
+            return Err(format!(
+                "{}\n卸载 /mnt 失败，请关闭占用该目录的程序：{e}",
+                result.err().unwrap_or_default()
+            ));
+        }
+        disk::log("/mnt 正忙，2 秒后重试卸载...\n".into());
+        std::thread::sleep(std::time::Duration::from_secs(2));
     }
     result?;
 

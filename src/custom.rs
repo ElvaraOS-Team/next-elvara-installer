@@ -153,7 +153,9 @@ fn grub(key: &str, value: &str) -> Result<()> {
     write("/etc/default/grub", &format!("{lines}\n{key}={value}\n"))
 }
 fn pac(names: &[&str]) -> Result<()> {
-    chroot(&[&["pacman", "-S", "--needed", "--noconfirm"][..], names].concat())
+    crate::system::download("/mnt", || {
+        chroot(&[&["pacman", "-S", "--needed", "--noconfirm"][..], names].concat())
+    })
 }
 fn repos(root: &Path, t: &mut Target) -> Result<()> {
     let mut conf = read("/etc/pacman.conf")?;
@@ -251,20 +253,22 @@ impl Target<'_> {
         if names.is_empty() {
             return Ok(());
         }
-        self.user(
-            &[
+        crate::system::download("/mnt", || {
+            self.user(
                 &[
-                    "yay",
-                    "-S",
-                    "--needed",
-                    "--noconfirm",
-                    "--answerdiff=None",
-                    "--answerclean=None",
-                ][..],
-                names,
-            ]
-            .concat(),
-        )?;
+                    &[
+                        "yay",
+                        "-S",
+                        "--needed",
+                        "--noconfirm",
+                        "--answerdiff=None",
+                        "--answerclean=None",
+                    ][..],
+                    names,
+                ]
+                .concat(),
+            )
+        })?;
         chroot(&[&["pacman", "-T"][..], names].concat())
     }
     fn optional(&mut self, names: &[&str], aur: bool) -> Result<()> {
