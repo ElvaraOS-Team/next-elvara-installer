@@ -2,8 +2,24 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 rev=abd0af5aa35ed07c923653bd4550939d1ad1643e
-git submodule update --init --recursive
-[[ $(git -C custom/shorin-arch-setup rev-parse HEAD) == "$rev" ]]
+resources=custom/shorin-arch-setup
+if [[ $(git ls-files --stage -- "$resources") == "160000 "* ]]; then
+    git submodule update --init --recursive -- "$resources"
+elif [[ ! -e "$resources" ]]; then
+    echo "Missing gitlink. Fetching pinned Shorin resources at $rev."
+    tmp=$(mktemp -d custom/.shorin.XXXXXXXX)
+    trap 'rm -rf "$tmp"' EXIT
+    git init -q "$tmp"
+    git -C "$tmp" fetch --depth=1 https://github.com/SHORiN-KiWATA/shorin-arch-setup.git "$rev"
+    git -C "$tmp" checkout -q --detach "$rev"
+    mv -T "$tmp" "$resources"
+    trap - EXIT
+fi
+if [[ ! -e "$resources/.git" || $(git -C "$resources" rev-parse HEAD) != "$rev" ||
+      ! -s "$resources/resources/shorin-arch/shorin-arch.asc" ]]; then
+    echo "Missing or incorrect Shorin resources. Expected $rev in $resources." >&2
+    exit 1
+fi
 export CARGO_TARGET_DIR="$PWD/target"
 cargo test --locked
 cargo build --release --locked
