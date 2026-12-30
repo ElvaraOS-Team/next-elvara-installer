@@ -54,21 +54,30 @@ fn packages(text: &str) -> Result<Vec<&str>> {
     Ok(names)
 }
 fn resources() -> Result<PathBuf> {
-    let dir = std::env::current_exe()?.parent().unwrap().to_owned();
-    for d in dir
-        .ancestors()
-        .take(if cfg!(debug_assertions) || cfg!(test) {
-            4
+    // Cargo may put test executables outside the source tree.
+    #[cfg(test)]
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    #[cfg(not(test))]
+    let base = {
+        let exe = std::env::current_exe()?;
+        let dir = exe.parent().context("无法定位安装器目录")?;
+        if cfg!(debug_assertions) && !dir.join("custom/shorin-arch-setup").exists() {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         } else {
-            1
-        })
-    {
-        let path = d.join("custom/shorin-arch-setup");
-        if path.join("resources/shorin-arch/shorin-arch.asc").is_file() {
-            return Ok(path);
+            dir.to_owned()
         }
-    }
-    anyhow::bail!("缺少 custom/shorin-arch-setup，请初始化子模块并随程序部署")
+    };
+    let root = base.join("custom/shorin-arch-setup");
+    let key = root.join("resources/shorin-arch/shorin-arch.asc");
+    let meta = key
+        .metadata()
+        .with_context(|| format!("无法读取 {}，请检查 Shorin 子模块或安装包", key.display()))?;
+    ensure!(
+        meta.is_file() && meta.len() > 0,
+        "无效的 Shorin 密钥文件 {}",
+        key.display()
+    );
+    Ok(root)
 }
 fn wallpapers(key: &str) -> bool {
     matches!(
@@ -702,12 +711,13 @@ pub fn run(cfg: &InstallConfig, progress: &ProgressFn, cancel: &AtomicBool) -> R
 mod tests {
     use super::*;
     #[test]
-    fn all_profiles() {
-        let p = profiles().unwrap();
+    fn all_profiles() -> Result<()> {
+        let p = profiles()?;
         assert_eq!(p.len(), 12);
         for item in p {
-            preflight(&item, true).unwrap()
+            preflight(&item, true).with_context(|| format!("预检失败 {}", item.key))?
         }
+        Ok(())
     }
     #[test]
     fn invalid_package() {
