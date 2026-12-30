@@ -1,0 +1,58 @@
+name: Build ElvaraInstaller (Arch Linux)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Arch Linux x86_64
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout installer and pinned Shorin resources
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Build and test in Arch Linux
+        shell: bash
+        run: |
+          docker run --rm -i \
+            -v "$GITHUB_WORKSPACE:/build" -w /build \
+            -e CARGO_BUILD_JOBS=2 -e CARGO_NET_RETRY=5 \
+            archlinux:base bash -seu <<'ARCH'
+          set -o pipefail
+          pacman -Syu --noconfirm --needed base-devel git rust clang cmake python \
+            fontconfig freetype2 libxkbcommon libxkbcommon-x11 libxcb libx11 \
+            wayland mesa libglvnd systemd-libs dbus libinput
+          git config --global --add safe.directory /build
+          git config --global --add safe.directory /build/custom/shorin-arch-setup
+          bash package.sh
+
+          # Exercise the extracted binary with simulated devices only.
+          testdir=$(mktemp -d)
+          tar -xzf next-elvara-installer.tar.gz -C "$testdir"
+          cd "$testdir"
+          test -x ./ElvaraInstaller
+          test -s custom/shorin-arch-setup/resources/shorin-arch/shorin-arch.asc
+          printf '%s\n' 1 1 1 1 ext4 eve elvara UTC us 2 y y y y /dev/nvme0n1p2 \
+            | ./ElvaraInstaller --preview --cli | tee preview.log
+          grep -q '100%' preview.log
+          cd /build
+          sha256sum next-elvara-installer.tar.gz > SHA256SUMS
+          ARCH
+
+      - name: Upload installer, resources and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: ElvaraInstaller-Arch-x86_64-${{ github.sha }}
+          path: |
+            next-elvara-installer.tar.gz
+            SHA256SUMS
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14

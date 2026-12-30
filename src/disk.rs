@@ -1,20 +1,81 @@
-use std::process::Command;
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
 
-fn sudo(args: &[&str]) -> anyhow::Result<()> {
-    log::debug!(target: "installer::command", "running: sudo {}", args.join(" "));
-    let status = Command::new("sudo")
+// Each installer worker owns its log sink. Password and file writes use a separate pipe.
+type Sink = Box<dyn Fn(String)>;
+thread_local! {static LOG:std::cell::OnceCell<Sink>=std::cell::OnceCell::new();}
+pub fn log_to(f: impl Fn(String) + 'static) {
+    LOG.with(|slot| {
+        let _ = slot.set(Box::new(f));
+    });
+}
+fn log(line: String) {
+    LOG.with(|slot| match slot.get() {
+        Some(f) => f(line),
+        None => eprintln!("{line}"),
+    });
+}
+pub fn sudo(args: &[&str]) -> anyhow::Result<()> {
+    let (reader, writer) = std::io::pipe()?;
+    let mut child = Command::new("sudo")
+        .arg("-n")
         .args(args)
-        .status()
-        .map_err(|e| anyhow::anyhow!("Failed to run sudo {}: {}", args.join(" "), e))?;
-    if !status.success() {
-        anyhow::bail!("Command failed with {}: sudo {}", status, args.join(" "));
+        .stdin(Stdio::null())
+        .stdout(writer.try_clone()?)
+        .stderr(writer)
+        .spawn()?;
+    let mut recent = std::collections::VecDeque::new();
+    let mut batch = String::new();
+    let mut last = std::time::Instant::now();
+    let mut error = None;
+    for row in BufReader::new(reader).split(b'\n') {
+        let bytes = match row {
+            Ok(v) => v,
+            Err(e) => {
+                error = Some(e);
+                break;
+            }
+        };
+        let line = String::from_utf8_lossy(&bytes);
+        let line = line.trim().rsplit('\r').next().unwrap_or_default();
+        if line.is_empty() {
+            continue;
+        }
+        let line: String = line.chars().take(600).collect();
+        batch.push_str(&line);
+        batch.push('\n');
+        if recent.len() == 6 {
+            recent.pop_front();
+        }
+        recent.push_back(line);
+        if last.elapsed().as_millis() >= 150 || batch.len() > 8192 {
+            log(std::mem::take(&mut batch));
+            last = std::time::Instant::now();
+        }
     }
+    if !batch.is_empty() {
+        log(batch)
+    }
+    let status = child.wait()?;
+    if let Some(e) = error {
+        return Err(e.into());
+    }
+    anyhow::ensure!(
+        status.success(),
+        "{} ({status})\n{}",
+        args.join(" "),
+        recent.into_iter().collect::<Vec<_>>().join("\n")
+    );
     Ok(())
 }
 
 /// Create partition table label (gpt for UEFI, msdos for BIOS)
 pub fn create_label(target: &str, boot_mode: &str) -> anyhow::Result<()> {
-    let label = if boot_mode.starts_with("uefi") { "gpt" } else { "msdos" };
+    let label = if boot_mode.starts_with("uefi") {
+        "gpt"
+    } else {
+        "msdos"
+    };
     sudo(&["parted", "-s", target, "mklabel", label])
 }
 
@@ -29,9 +90,26 @@ pub fn create_part(
     is_boot: bool,
     part_num: u32,
 ) -> anyhow::Result<()> {
-    sudo(&["parted", "-s", target_disk, "mkpart", part_label, fs_type, start, end])?;
+    sudo(&[
+        "parted",
+        "-s",
+        target_disk,
+        "mkpart",
+        part_label,
+        fs_type,
+        start,
+        end,
+    ])?;
     if is_boot {
-        sudo(&["parted", "-s", target_disk, "set", &part_num.to_string(), "boot", "on"])?;
+        sudo(&[
+            "parted",
+            "-s",
+            target_disk,
+            "set",
+            &part_num.to_string(),
+            "boot",
+            "on",
+        ])?;
     }
     Ok(())
 }
@@ -47,42 +125,143 @@ pub fn create_filesystem(target: &str, fs_type: &str) -> anyhow::Result<()> {
     }
 }
 
-/// Mount root (and optionally EFI) partition
-pub fn mount_disk(root: &str, efi: Option<&str>) -> anyhow::Result<()> {
-    sudo(&["mount", root, "/mnt"])?;
-    if let Some(efi_part) = efi {
-        sudo(&["mount", "--mkdir", efi_part, "/mnt/boot"])?;
-    }
-    Ok(())
-}
-
 /// Wait for kernel to settle
 pub fn udevadm_settle() -> anyhow::Result<()> {
     sudo(&["udevadm", "settle"])
 }
 
-/// Get last partition end position in MiB
-pub fn get_last_part_end(disk_path: &str) -> anyhow::Result<String> {
-    let out = run_output(&["sudo", "parted", "-s", "-m", disk_path, "unit", "MiB", "print"])?;
-    let mut last_end = "1MiB".to_string();
-    for line in out.lines() {
-        let line = line.trim_end_matches(';');
-        let parts: Vec<&str> = line.split(':').collect();
-        if parts.len() >= 3 && parts[0].parse::<u32>().is_ok() {
-            last_end = parts[2].trim().to_string();
+use anyhow::{ensure, Context, Result};
+use std::collections::BTreeMap;
+const MIB: u64 = 1024 * 1024;
+type Map = BTreeMap<u32, (u64, u64)>;
+#[derive(Debug, PartialEq)]
+struct Layout {
+    used: Map,
+    free: (u64, u64),
+}
+fn parse_layout(device: &str, text: &str) -> Result<Layout> {
+    let mut used = Map::new();
+    let mut free = (0, 0);
+    let mut gpt = false;
+    for line in text.lines() {
+        let row: Vec<_> = line.trim_end_matches(';').split(':').collect();
+        if row[0] == device {
+            gpt = row.get(5) == Some(&"gpt");
+            continue;
+        }
+        if row.len() < 4 {
+            continue;
+        }
+        let bytes = |s: &str| -> Result<u64> {
+            Ok(s.strip_suffix('B').context("未知分区单位")?.parse()?)
+        };
+        let a = bytes(row[1])?;
+        let b = bytes(row[2])?.checked_add(1).context("分区边界溢出")?;
+        if row.len() == 5 && row[4] == "free" {
+            let r = (a.div_ceil(MIB), b / MIB);
+            if r.1.saturating_sub(r.0) > free.1 - free.0 {
+                free = r
+            }
+        } else {
+            used.insert(row[0].parse()?, (a, b));
         }
     }
-    Ok(last_end)
+    ensure!(gpt, "需要 GPT 分区表");
+    Ok(Layout { used, free })
 }
-
-fn run_output(args: &[&str]) -> anyhow::Result<String> {
-    let out = Command::new(args[0])
-        .args(&args[1..])
-        .output()
-        .map_err(|e| anyhow::anyhow!("Failed to run {}: {}", args.join(" "), e))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        anyhow::bail!("Command failed: {}\n{}", args.join(" "), stderr);
+fn layout(d: &str) -> Result<Layout> {
+    let out = Command::new("sudo")
+        .args([
+            "-n", "env", "LC_ALL=C", "parted", "-sm", d, "unit", "B", "print", "free",
+        ])
+        .output()?;
+    ensure!(
+        out.status.success(),
+        "读取分区表失败 {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    parse_layout(d, &String::from_utf8(out.stdout)?)
+}
+fn added(before: &Map, after: &Map, a: u64, b: u64) -> Result<u32> {
+    ensure!(
+        before.len() + 1 == after.len() && before.iter().all(|(k, v)| after.get(k) == Some(v)),
+        "其他分区发生变化，已停止格式化"
+    );
+    let (&number, &bounds) = after
+        .iter()
+        .find(|(k, _)| !before.contains_key(k))
+        .context("未找到新增分区")?;
+    ensure!(bounds == (a * MIB, b * MIB), "新增分区边界与计划不符");
+    Ok(number)
+}
+fn span((a, b): (u64, u64), gib: Option<u64>) -> Result<(u64, u64, u64)> {
+    let mid = a + 1024;
+    let end = match gib {
+        Some(n) => n
+            .checked_mul(1024)
+            .and_then(|v| mid.checked_add(v))
+            .context("容量超出范围")?,
+        None => b,
+    };
+    ensure!(
+        mid < end && end <= b,
+        "最大连续空闲空间不足，需要额外 1 GiB 用于 EFI"
+    );
+    Ok((a, mid, end))
+}
+pub fn allocate(d: &str, size: Option<u64>, fs: &str) -> Result<(String, Option<String>)> {
+    let before = layout(d)?;
+    let (a, mid, end) = span(before.free, size)?;
+    let create = |start, end, kind: &str| {
+        create_part(
+            d,
+            "primary",
+            &format!("{start}MiB"),
+            &format!("{end}MiB"),
+            kind,
+            false,
+            1,
+        )
+    };
+    create(a, mid, "fat32")?;
+    let first = layout(d)?;
+    let esp = added(&before.used, &first.used, a, mid)?;
+    create(mid, end, "ext4")?;
+    let last = layout(d)?;
+    let root = added(&first.used, &last.used, mid, end)?;
+    sudo(&["parted", "-s", d, "set", &esp.to_string(), "esp", "on"])?;
+    udevadm_settle()?;
+    ensure!(layout(d)?.used == last.used, "分区表发生变化");
+    let root = crate::efi::get_partition_path(d, root);
+    let esp = crate::efi::get_partition_path(d, esp);
+    let disks = crate::efi::get_disk_data()?;
+    let disk = disks.iter().find(|x| x.name == d).context("目标磁盘离线")?;
+    for name in [&esp, &root] {
+        ensure!(
+            disk.children
+                .iter()
+                .any(|p| &p.name == name && p.available()),
+            "新分区不存在或已占用 {name}"
+        );
     }
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    create_filesystem(&esp, "fat")?;
+    create_filesystem(&root, fs)?;
+    Ok((root, Some(esp)))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn check_layout() {
+        let data="BYT;\n/dev/sda:1B:scsi:512:512:gpt:disk:;\n2:0B:1048575B:1048576B:ext4::;\n1:1048576B:4294967295B:4293918720B:free;";
+        let l = parse_layout("/dev/sda", data).unwrap();
+        assert_eq!(span(l.free, Some(2)).unwrap(), (1, 1025, 3073));
+        assert!(span(l.free, Some(3)).is_err());
+        assert!(parse_layout("/dev/sdb", data).is_err());
+        let mut after = l.used.clone();
+        after.insert(1, (MIB, 1025 * MIB));
+        assert_eq!(added(&l.used, &after, 1, 1025).unwrap(), 1);
+        after.remove(&2);
+        assert!(added(&l.used, &after, 1, 1025).is_err());
+    }
 }

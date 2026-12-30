@@ -1,13 +1,28 @@
-# 自定义安装包列表
+# Required before the first boot check
 base
-base-devel
 linux-zen
 linux-zen-headers
 linux-firmware
-linux-firmware-marvell
 amd-ucode
 intel-ucode
+mkinitcpio
 grub
 efibootmgr
 networkmanager
-systemd-resolvconf
+wpa_supplicant
+wireless-regdb
+sudo
+fish
+vim
+git
+curl
+rsync
+dosfstools
+e2fsprogs
+pciutils
+usbutils
+sof-firmware
+alsa-ucm-conf
+bluez
+bluez-utils
+earlyoom

@@ -1,0 +1,11 @@
+linux-firmware-marvell
+dmidecode
+ethtool
+iw
+iwd
+wireless_tools
+alsa-utils
+tpm2-tools
+tpm2-tss
+pcsclite
+libfido2

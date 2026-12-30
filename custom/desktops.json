@@ -1,0 +1,145 @@
+[
+  {
+    "key": "none",
+    "name": "不安装桌面环境",
+    "description": "仅基础系统，无图形界面",
+    "session": "",
+    "packages": "",
+    "files": "",
+    "manager": "",
+    "checks": []
+  },
+  {
+    "key": "kde",
+    "name": "KDE Plasma",
+    "description": "功能完整的传统桌面，推荐新手",
+    "session": "plasma",
+    "packages": "plasma-meta konsole dolphin kate firefox qt6-multimedia-ffmpeg pipewire-jack plasma-login-manager",
+    "files": "kde-dotfiles",
+    "manager": "plasmalogin.service",
+    "checks": []
+  },
+  {
+    "key": "shorindmsgit",
+    "name": "Shorin DMS Niri",
+    "description": "Shorin 定制 Niri，推荐",
+    "session": "niri",
+    "packages": "xdg-desktop-portal-gnome shorin-dux-niri-git dux-greeter-bin",
+    "files": "",
+    "manager": "greetd.service",
+    "checks": [
+      "niri/config.kdl"
+    ]
+  },
+  {
+    "key": "shorinnocniri",
+    "name": "Shorin Noctalia Niri",
+    "description": "Noctalia 主题 Niri 桌面",
+    "session": "niri",
+    "packages": "niri xwayland-satellite xdg-desktop-portal-gnome nautilus ffmpegthumbnailer gvfs-smb gst-plugins-base gst-plugins-good gst-libav noctalia kitty niri-sidebar-git satty mpv polkit-gnome qt5-wayland qt6-wayland xorg-xhost sound-theme-freedesktop nautilus-open-any-terminal thunar thunar-archive-plugin thunar-volman xdg-desktop-portal-gtk gvfs-mtp gvfs-gphoto2 file-roller gnome-keyring tumbler poppler-glib webp-pixbuf-loader libgsf icoextract python-pillow xdg-terminal-exec fish starship zoxide eza bat yazi cava imv fuzzel libnotify wl-clipboard ttf-googlesanscode-nerd ttf-maplemono-nf-cn jq imagemagick slurp gpu-screen-recorder shorin-screenrec-menu-git shorin-contrib-git adw-gtk-theme firefox breeze-cursors",
+    "files": "noctalia-dotfiles",
+    "manager": "ly@tty1.service",
+    "checks": [
+      "niri/config.kdl",
+      "noctalia/config.toml"
+    ]
+  },
+  {
+    "key": "shorinniri",
+    "name": "Shorin Niri",
+    "description": "Shorin 标准 Niri 配置",
+    "session": "niri",
+    "packages": "shorin-niri-git",
+    "files": "",
+    "manager": "ly@tty1.service",
+    "checks": [
+      "niri",
+      "waybar",
+      "matugen",
+      "waypaper"
+    ]
+  },
+  {
+    "key": "minimalniri",
+    "name": "Minimal Niri",
+    "description": "极简 Niri，轻量快速",
+    "session": "niri",
+    "packages": "niri xwayland-satellite xdg-desktop-portal-gnome fuzzel waybar mako polkit-gnome qt5-wayland qt6-wayland brightnessctl xorg-xhost fish foot ttf-googlesanscode-nerd ttf-maplemono-nf-cn starship eza zoxide imagemagick jq bat yazi xdg-terminal-exec xdg-desktop-portal-gtk thunar tumbler poppler-glib thunar-archive-plugin thunar-volman gvfs-mtp gvfs-gphoto2 webp-pixbuf-loader libgsf gnome-keyring file-roller icoextract python-pillow imv cliphist wl-clipboard shorin-contrib-git hyprlock breeze-cursors nwg-look adw-gtk-theme pavucontrol satty nautilus ffmpegthumbnailer gvfs-smb gst-plugins-base gst-plugins-good gst-libav wlsunset pulsemixer",
+    "files": "minimal-niri-dotfiles",
+    "manager": "ly@tty1.service",
+    "checks": [
+      "niri/config.kdl"
+    ]
+  },
+  {
+    "key": "minimallabwc",
+    "name": "Minimal Labwc",
+    "description": "极简 Labwc 合成器",
+    "session": "labwc",
+    "packages": "fuzzel waybar mako polkit-gnome qt5-wayland qt6-wayland brightnessctl xorg-xhost fish foot ttf-googlesanscode-nerd ttf-maplemono-nf-cn starship eza zoxide imagemagick jq bat yazi xdg-terminal-exec xdg-desktop-portal-gtk thunar tumbler poppler-glib thunar-archive-plugin thunar-volman gvfs-mtp gvfs-gphoto2 webp-pixbuf-loader libgsf gnome-keyring file-roller icoextract python-pillow imv cliphist wl-clipboard shorin-contrib-git hyprlock breeze-cursors nwg-look adw-gtk-theme pavucontrol satty labwc xdg-desktop-portal-wlr swaybg waypaper wlr-randr grim slurp",
+    "files": "minimal-labwc-dotfiles",
+    "manager": "ly@tty1.service",
+    "checks": [
+      "labwc/rc.xml"
+    ]
+  },
+  {
+    "key": "gnome",
+    "name": "GNOME",
+    "description": "经典 GNOME 桌面",
+    "session": "gnome",
+    "packages": "nautilus ffmpegthumbnailer gvfs-smb gst-plugins-base gst-plugins-good gst-libav gnome-shell gnome-session gnome-backgrounds gnome-tweaks gdm ghostty celluloid loupe gnome-control-center bazaar flatpak file-roller nautilus-python qt5-wayland qt6-wayland firefox nm-connection-editor pacman-contrib dnsmasq ttf-googlesanscode-nerd gnome-keyring icoextract python-pillow starship eza fish zoxide yazi jq imagemagick shorin-contrib-git bat",
+    "files": "gnome-dotfiles",
+    "manager": "gdm.service",
+    "checks": []
+  },
+  {
+    "key": "end4",
+    "name": "Quickshell: End4",
+    "description": "illogical-impulse 风格",
+    "session": "hyprland",
+    "packages": "hyprland",
+    "files": "quickshell-dotfiles",
+    "manager": "ly@tty1.service",
+    "checks": [
+      "hypr/hyprland.lua",
+      "quickshell/ii"
+    ]
+  },
+  {
+    "key": "dms",
+    "name": "Quickshell: DMS",
+    "description": "DankMaterialShell",
+    "session": "niri",
+    "packages": "niri xwayland-satellite xdg-desktop-portal-gnome dux-shell kitty nautilus gnome-keyring xdg-terminal-exec",
+    "files": "quickshell-dotfiles",
+    "manager": "ly@tty1.service",
+    "checks": [
+      "niri/config.kdl"
+    ]
+  },
+  {
+    "key": "caelestia",
+    "name": "Quickshell: Caelestia",
+    "description": "Caelestia 风格",
+    "session": "hyprland",
+    "packages": "caelestia-cli hyprland",
+    "files": "quickshell-dotfiles",
+    "manager": "ly@tty1.service",
+    "checks": [
+      "hypr/hyprland.lua"
+    ]
+  },
+  {
+    "key": "inir",
+    "name": "Quickshell: Inir",
+    "description": "Inir 风格",
+    "session": "niri",
+    "packages": "niri xwayland-satellite xdg-desktop-portal-gnome nautilus gnome-keyring xdg-terminal-exec",
+    "files": "quickshell-dotfiles",
+    "manager": "ly@tty1.service",
+    "checks": [
+      "niri/config.kdl"
+    ]
+  }
+]

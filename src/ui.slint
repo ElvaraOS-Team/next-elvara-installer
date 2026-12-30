@@ -1,42 +1,120 @@
-import { Button, StandardListView, LineEdit, TextEdit, ComboBox, CheckBox, ProgressIndicator, ScrollView } from "std-widgets.slint";
+import {Button, LineEdit, ComboBox, CheckBox, TextEdit, ScrollView} from "std-widgets.slint";
 
+component Label inherits Text {
+    color: #425372;
+    font-size: 14px;
+    vertical-alignment: center;
+}
+component Panel inherits Rectangle {
+    background: white;
+    border-color: #dce4ef;
+    border-width: 1px;
+    border-radius: 12px;
+}
+component Field inherits VerticalLayout {
+    in property <string> caption;
+    spacing: 6px;
+    Label { text: root.caption; font-weight: 600; }
+    @children
+}
+component RowInfo inherits HorizontalLayout {
+    in property <string> caption;
+    in property <string> value;
+    Label { text: root.caption; width: 114px; color: #637492; }
+    Label { text: root.value; font-weight: 600; overflow: elide; }
+}
+component Choice inherits Rectangle {
+    in property <bool> active;
+    in property <string> caption;
+    callback picked();
+    height: 46px;
+    border-radius: 9px;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: active || focus.has-focus ? #326be5 : #d5dfec;
+    background: active ? #e9f1ff : area.has-hover ? #f1f6ff : white;
+    HorizontalLayout {
+        padding-left: 14px; padding-right: 12px; spacing: 12px;
+        Rectangle { width: 16px; height: 16px; y: (parent.height - self.height)/2;
+            border-radius: 8px; border-width: root.active ? 5px : 1px;
+            border-color: root.active ? #285fe1 : #98a9c0; }
+        Label { text: root.caption; overflow: elide; color: root.active ? #154cb6 : #273b56; }
+    }
+    animate background, border-color { duration: 120ms; easing: ease-out; }
+    focus := FocusScope {
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {root.picked();return accept;}
+            return reject;
+        }
+    }
+    area := TouchArea { clicked => {focus.focus();root.picked();} }
+}
 export component MainWindow inherits Window {
-    width: 920px;
-    height: 680px;
-    title: "ElvaraOS 安装程序";
-
-    in-out property <int> current-page: 0;
-    in-out property <bool> network-connected: false;
-    in-out property <bool> network-checking: true;
-    in-out property <[StandardListViewItem]> wifi-list-model;
-    in-out property <bool> wifi-connecting: false;
-    in-out property <string> selected-wifi-ssid;
-    in-out property <string> wifi-password-input;
-    in-out property <[string]> wifi-list-ssids;
-
-    in-out property <[StandardListViewItem]> disk-list-model;
-    in-out property <int> disk-selected: -1;
-
-    in-out property <[StandardListViewItem]> part-list-model;
-    in-out property <int> part-selected: -1;
-
-    in-out property <int> fs-index: 0;
-
-    in-out property <string> username: "";
-    in-out property <string> password: "";
-    in-out property <string> password-confirm: "";
+    icon: @image-url("elvara.png");
+    title: "ElvaraOS  ·  系统安装";
+    min-width: 830px; min-height: 596px;
+    preferred-width: 960px; preferred-height: 660px;
+    background: #f6f8fc;
+    default-font-size: 15px;
+    in-out property <int> page;
+    private property <int> previous-page;
+    private property <duration> entered-at: -200ms;
+    private property <float> direction: 1;
+    private property <float> remaining: transition-clock.running
+        ? max(0, 1 - (animation-tick() - entered-at) / 180ms) : 0;
+    transition-clock := Timer {
+        interval: 180ms;
+        running: false;
+        triggered => { self.stop(); }
+    }
+    private property <float> offset: remaining * remaining * remaining;
+    changed page => {
+        direction = page < previous-page ? -1 : 1;
+        previous-page = page;
+        entered-at = animation-tick();
+        if transition-clock.running { transition-clock.restart(); }
+        else { transition-clock.start(); }
+    }
+    in-out property <bool> demo;
+    in-out property <bool> busy;
+    in-out property <bool> online;
+    in-out property <string> notice;
+    in-out property <[string]> networks;
+    in-out property <int> wifi: -1;
+    in-out property <string> wifi-pass;
+    in-out property <[string]> disks;
+    in-out property <[string]> parts;
+    in-out property <int> disk: -1;
+    in-out property <int> part: -1;
+    in-out property <[string]> desktops;
+    in-out property <[string]> descriptions;
+    in-out property <int> desktop;
+    in-out property <bool> apps;
+    in-out property <bool> iwd;
+    in-out property <bool> dualboot;
+    in-out property <int> layout-mode;
+    in-out property <[string]> esps;
+    in-out property <int> esp;
+    in-out property <string> root-size;
+    property <bool> wipe: layout-mode == 2;
+    in-out property <int> fs-index;
+    in-out property <string> username;
+    in-out property <string> password;
+    in-out property <string> password-confirm;
     in-out property <string> hostname: "elvaraos";
-    in-out property <int> timezone-index: 0;
-    in-out property <int> kb-layout-index: 0;
+    in-out property <int> timezone-index;
+    in-out property <int> kb-layout-index;
     in-out property <bool> use-mirrors: true;
-
-    in-out property <bool> installing: false;
-    in-out property <float> progress: 0;
-    in-out property <string> step-text: "";
-    in-out property <string> install-log-text: "";
-    in-out property <bool> install-success: false;
-    in-out property <string> install-error: "";
-
+    in-out property <string> esp-note;
+    in-out property <string> destination;
+    in-out property <string> boot;
+    in-out property <string> confirmation;
+    in-out property <float> progress;
+    private property <float> displayed-progress: clamp(progress, 0, 1);
+    animate displayed-progress { duration: 240ms; easing: ease-out; }
+    in-out property <string> step-text;
+    in-out property <string> log-text;
+    in-out property <bool> success;
+    in-out property <bool> stopping;
     in-out property <[string]> timezone-list: [
         "Asia/Shanghai", "Asia/Chongqing", "Asia/Hong_Kong", "Asia/Taipei",
         "Asia/Tokyo", "Asia/Seoul", "Asia/Singapore", "Asia/Kolkata",
@@ -54,457 +132,177 @@ export component MainWindow inherits Window {
         "us", "gb", "de", "fr", "es", "it", "ru", "jp", "kr", "cn", "dvorak", "colemak"
     ];
     in-out property <[string]> fs-list: ["ext4", "btrfs", "xfs", "f2fs"];
-    in-out property <[string]> fs-descriptions: [
-        "ext4 - 稳定通用，默认推荐",
-        "btrfs - 支持快照和压缩",
-        "xfs - 高性能，适合大文件",
-        "f2fs - 针对闪存优化"
-    ];
 
-    callback on-quit();
-    callback on-reboot();
-    callback on-goto-network();
-    callback on-retry-network();
-    callback on-connect-wifi();
-    callback on-disk-page-shown();
-    callback on-disk-selected(int);
-    callback on-part-page-shown();
-    callback on-start-install();
-    callback on-cancel-install();
-    callback on-fs-selected(int);
-
-    in-out property <string> part-size: "";
-
-    // Welcome
-    VerticalLayout {
-        visible: current-page == 0;
-        padding-left: 60px; padding-right: 60px;
-        padding-top: 40px; padding-bottom: 40px;
-        spacing: 0px;
-
-        Rectangle { }
-        Text {
-            text: "ElvaraOS";
-            font-size: 32px;
-            font-weight: 700;
-            horizontal-alignment: center;
-            min-height: 72px;
-            max-height: 72px;
-            vertical-alignment: center;
-        }
-        Rectangle { min-height: 24px; max-height: 24px; }
-        Text {
-            text: "欢迎安装 ElvaraOS！";
-            font-size: 24px;
-            horizontal-alignment: center;
-            min-height: 36px;
-            max-height: 36px;
-        }
-        Rectangle { min-height: 16px; max-height: 16px; }
-        Text {
-            text: "ElvaraOS 将引导你安装系统到硬盘中。\n在开始之前，请确保电脑已经联网且网络畅通。";
-            horizontal-alignment: center;
-            wrap: word-wrap;
-            min-height: 52px;
-            max-height: 52px;
-        }
-        Rectangle { }
-        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
-        Rectangle { min-height: 16px; max-height: 16px; }
-        HorizontalLayout {
-            min-height: 36px; max-height: 36px;
-            Button { text: "退出"; min-width: 96px; clicked => { on-quit(); } }
-            Rectangle { }
-            Button {
-                text: "下一步 →";
-                min-width: 96px;
-                clicked => { current-page = 1; on-goto-network(); }
-            }
-        }
-    }
-
-    // Network
-    VerticalLayout {
-        visible: current-page == 1;
-        padding-left: 60px; padding-right: 60px;
-        padding-top: 40px; padding-bottom: 40px;
-        spacing: 12px;
-
-        Text { text: "连接网络"; font-size: 24px; min-height: 36px; max-height: 36px; }
-        Text { text: "安装过程需要互联网连接，请选择可用网络。"; min-height: 24px; max-height: 24px; }
-        Rectangle { min-height: 8px; max-height: 8px; }
-        Text {
-            text: network-checking ? "正在检测网络连接..." :
-                (network-connected ? "网络已连接，可以继续安装。" : "未连接到互联网，请选择 Wi-Fi 网络。 ");
-            color: network-connected ? green : (network-checking ? gray : red);
-            min-height: 24px;
-            max-height: 24px;
-        }
-
-        VerticalLayout {
-            visible: !network-connected && !network-checking;
-            spacing: 10px;
-            Text { text: "可用 Wi-Fi 网络："; min-height: 24px; max-height: 24px; }
-            StandardListView {
-                model: wifi-list-model;
-                current-item-changed(index) => {
-                    if index >= 0 { selected-wifi-ssid = wifi-list-ssids[index]; }
-                }
-                min-height: 160px;
-            }
-            GridLayout {
-                spacing: 10px;
-                Row {
-                    Text {
-                        text: "密码：";
-                        horizontal-alignment: right;
-                        vertical-alignment: center;
-                        min-width: 72px;
-                        max-width: 72px;
-                    }
-                    LineEdit {
-                        text <=> wifi-password-input;
-                        input-type: InputType.password;
-                        placeholder-text: "输入 Wi-Fi 密码";
-                        min-height: 32px;
-                        max-height: 32px;
-                    }
-                    Button {
-                        text: wifi-connecting ? "连接中..." : "连接";
-                        enabled: selected-wifi-ssid != "" && !wifi-connecting;
-                        clicked => { on-connect-wifi(); }
-                        min-width: 96px;
-                        max-width: 96px;
-                        min-height: 32px;
-                        max-height: 32px;
-                    }
-                }
-            }
-            HorizontalLayout {
-                min-height: 32px; max-height: 32px;
-                Button {
-                    text: "重新扫描";
-                    min-width: 96px;
-                    max-width: 96px;
-                    clicked => { on-retry-network(); }
-                }
-                Rectangle { }
-            }
-        }
-
-        Rectangle { }
-        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
-        Rectangle { min-height: 8px; max-height: 8px; }
-        HorizontalLayout {
-            min-height: 36px; max-height: 36px;
-            Button { text: "← 上一步"; min-width: 96px; clicked => { current-page = 0; } }
-            Rectangle { }
-            Button {
-                text: "下一步 →";
-                min-width: 96px;
-                enabled: network-connected;
-                clicked => { current-page = 2; on-disk-page-shown(); }
-            }
-        }
-    }
-
-    // Disk
-    VerticalLayout {
-        visible: current-page == 2;
-        padding-left: 60px; padding-right: 60px;
-        padding-top: 40px; padding-bottom: 40px;
-        spacing: 12px;
-
-        Text { text: "选择安装位置"; font-size: 24px; min-height: 36px; max-height: 36px; }
-        Text { text: "请选择要将系统安装到哪个磁盘。"; min-height: 24px; max-height: 24px; }
-        Rectangle { min-height: 8px; max-height: 8px; }
-        StandardListView {
-            model: disk-list-model;
-            current-item-changed(index) => {
-                disk-selected = index;
-                part-selected = -1;
-                on-disk-selected(index);
-            }
-            min-height: 160px;
-        }
-        Text {
-            visible: part-list-model.length > 0;
-            text: "选择安装到哪个分区：";
-            min-height: 24px;
-            max-height: 24px;
-        }
-        StandardListView {
-            visible: part-list-model.length > 0;
-            model: part-list-model;
-            current-item-changed(index) => { part-selected = index; }
-            min-height: 100px;
-            max-height: 140px;
-        }
-        Rectangle { }
-        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
-        Rectangle { min-height: 8px; max-height: 8px; }
-        HorizontalLayout {
-            min-height: 36px; max-height: 36px;
-            Button { text: "← 上一步"; min-width: 96px; clicked => { current-page = 1; } }
-            Rectangle { }
-            Button {
-                text: "下一步 →";
-                min-width: 96px;
-                enabled: disk-selected >= 0 && (part-list-model.length == 0 || part-selected >= 0);
-                clicked => {
-                    if part-list-model.length > 0 && part-selected < part-list-model.length - 1 {
-                        current-page = 4;
-                    } else {
-                        current-page = 3;
-                    }
-                }
-            }
-        }
-    }
-
-    // Partition size
-    VerticalLayout {
-        visible: current-page == 3;
-        padding-left: 60px; padding-right: 60px;
-        padding-top: 40px; padding-bottom: 40px;
-        spacing: 12px;
-
-        Text { text: "分配磁盘空间"; font-size: 24px; min-height: 36px; max-height: 36px; }
-        Text {
-            text: "输入要分配给系统的空间大小（单位 GiB），留空则使用全部可用空间。";
-            wrap: word-wrap;
-            min-height: 36px;
-            max-height: 36px;
-        }
-        Rectangle { min-height: 8px; max-height: 8px; }
-        GridLayout {
-            spacing: 14px;
-            min-height: 32px;
-            max-height: 32px;
-            Row {
-                Text {
-                    text: "分配大小（GiB）：";
-                    horizontal-alignment: right;
-                    vertical-alignment: center;
-                    min-width: 130px;
-                    max-width: 130px;
-                }
-                LineEdit {
-                    text <=> part-size;
-                    placeholder-text: "留空则使用全部空间";
-                    min-height: 32px;
-                    max-height: 32px;
-                }
-            }
-        }
-        Rectangle { }
-        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
-        Rectangle { min-height: 8px; max-height: 8px; }
-        HorizontalLayout {
-            min-height: 36px; max-height: 36px;
-            Button { text: "← 上一步"; min-width: 96px; clicked => { current-page = 2; } }
-            Rectangle { }
-            Button { text: "下一步 →"; min-width: 96px; clicked => { current-page = 4; } }
-        }
-    }
-
-    // Filesystem
-    VerticalLayout {
-        visible: current-page == 4;
-        padding-left: 60px; padding-right: 60px;
-        padding-top: 40px; padding-bottom: 40px;
-        spacing: 12px;
-
-        Text { text: "选择文件系统格式"; font-size: 24px; min-height: 36px; max-height: 36px; }
-        Text { text: "选择根分区使用的文件系统类型。"; min-height: 24px; max-height: 24px; }
-        Rectangle { min-height: 8px; max-height: 8px; }
-        VerticalLayout {
-            spacing: 8px;
-            for fs[index] in fs-descriptions : Button {
-                text: (fs-index == index ? "●  " : "○  ") + fs;
-                clicked => { fs-index = index; on-fs-selected(index); }
-                min-height: 40px;
-                max-height: 40px;
-            }
-        }
-        Rectangle { }
-        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
-        Rectangle { min-height: 8px; max-height: 8px; }
-        HorizontalLayout {
-            min-height: 36px; max-height: 36px;
-            Button { text: "← 上一步"; min-width: 96px; clicked => { current-page = 3; } }
-            Rectangle { }
-            Button { text: "下一步 →"; min-width: 96px; clicked => { current-page = 5; } }
-        }
-    }
-
-    // System and user configuration
-    VerticalLayout {
-        visible: current-page == 5;
-        padding-left: 60px; padding-right: 60px;
-        padding-top: 40px; padding-bottom: 40px;
-        spacing: 12px;
-
-        Text { text: "系统配置"; font-size: 24px; min-height: 36px; max-height: 36px; }
-        Text { text: "设置系统参数并创建用户账户。"; min-height: 24px; max-height: 24px; }
-        Rectangle { min-height: 8px; max-height: 8px; }
-        ScrollView {
-            width: 100%;
+    callback next();
+    callback back();
+    callback refresh();
+    callback connect();
+    callback cancel();
+    callback reboot();
+    property <[string]> steps: ["欢迎","网络连接","安装磁盘","分区方案","系统与账户","桌面与软件","确认安装","安装进度"];
+    property <[string]> headings: ["欢迎使用 ElvaraOS","连接到互联网","选择目标磁盘","配置存储空间","设置你的系统","选择桌面与软件","检查安装计划","正在安装 ElvaraOS"];
+    property <[string]> hints: ["安装向导将带你完成基础系统的配置。","安装时需要联网下载系统软件包。","先选择磁盘，下一步再指定要格式化的分区。","默认保留其他分区。请先备份需要保留的数据。","登录密码也将用于 root 账户。","可选择图形桌面，也可仅安装命令行基础系统。","检查设备路径和操作范围，写入后无法撤销。","请保持电源和网络连接，不要关闭计算机。"];
+    HorizontalLayout {
+        Rectangle {
+            width: 202px; background: #101f3d;
             VerticalLayout {
-                spacing: 14px;
-                Text { text: "系统设置"; font-size: 18px; min-height: 28px; max-height: 28px; }
-                GridLayout {
-                    spacing: 14px;
-                    Row {
-                        Text { text: "时区："; horizontal-alignment: right; vertical-alignment: center; min-width: 110px; max-width: 110px; }
-                        ComboBox { current-index <=> timezone-index; model: timezone-list; min-height: 32px; max-height: 32px; }
-                    }
-                    Row {
-                        Text { text: "键盘布局："; horizontal-alignment: right; vertical-alignment: center; min-width: 110px; max-width: 110px; }
-                        ComboBox { current-index <=> kb-layout-index; model: kb-layout-list; min-height: 32px; max-height: 32px; }
-                    }
-                    Row {
-                        Text { text: "设备名称："; horizontal-alignment: right; vertical-alignment: center; min-width: 110px; max-width: 110px; }
-                        LineEdit { text <=> hostname; min-height: 32px; max-height: 32px; }
+                padding: 18px; padding-top: 34px; spacing: 9px;
+                HorizontalLayout {
+                    spacing: 10px; height: 36px;
+                    Image { width: 36px; height: 36px; source: @image-url("elvara.png"); image-fit: contain; }
+                    Label {text:"ElvaraOS";color:white;font-size:21px;font-weight:700;}
+                }
+                Rectangle {height: 26px;}
+                for title[i] in root.steps: Rectangle {
+                    height: 38px; border-radius: 9px;
+                    animate background { duration: 150ms; easing: ease-out; }
+                    background: i == min(root.page,7) ? #244575 : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px; spacing: 13px;
+                        Label {width: 22px; text: "0" + (i+1); color: i < root.page ? #61e3c8 : #93baff; font-weight: 600;}
+                        Label {text: title; color: i <= root.page ? white : #a0b2cf;}
                     }
                 }
-                CheckBox {
-                    checked <=> use-mirrors;
-                    text: "配置国内镜像源（reflector）";
-                    min-height: 32px;
-                    max-height: 32px;
-                }
-                Rectangle { min-height: 8px; max-height: 8px; }
-                Text { text: "创建用户"; font-size: 18px; min-height: 28px; max-height: 28px; }
-                Text { text: "请创建你的个人账户。"; min-height: 24px; max-height: 24px; }
-                GridLayout {
-                    spacing: 14px;
-                    Row {
-                        Text { text: "用户名："; horizontal-alignment: right; vertical-alignment: center; min-width: 110px; max-width: 110px; }
-                        LineEdit { text <=> username; placeholder-text: "小写字母、数字、下划线"; min-height: 32px; max-height: 32px; }
-                    }
-                    Row {
-                        Text { text: "密码："; horizontal-alignment: right; vertical-alignment: center; min-width: 110px; max-width: 110px; }
-                        LineEdit { text <=> password; input-type: InputType.password; placeholder-text: "设置密码"; min-height: 32px; max-height: 32px; }
-                    }
-                    Row {
-                        Text { text: "确认密码："; horizontal-alignment: right; vertical-alignment: center; min-width: 110px; max-width: 110px; }
-                        LineEdit { text <=> password-confirm; input-type: InputType.password; placeholder-text: "再次输入密码"; min-height: 32px; max-height: 32px; }
+                Rectangle {}
+                Label {text: root.demo ? "预览模式 · 不写入磁盘" : "ElvaraOS  /  " + root.boot; color: #9db9e9; font-size: 12px;}
+            }
+        }
+        VerticalLayout {
+            padding: 32px; spacing: 13px;
+            Rectangle {
+                vertical-stretch: 1;
+                Rectangle {
+                    opacity: 1 - 0.65 * root.offset;
+                    x: 14px * root.direction * root.offset;
+                    width: parent.width;
+                    height: parent.height;
+                    VerticalLayout {
+                        spacing: 13px;
+                        Label {color:#3162c9; font-weight:700; font-size:12px; text: "ELVARA   /   " + (root.page == 8 ? "RESULT" : "STEP  0" + (root.page+1) + "   OF   08");}
+                        Label {color:#142747; font-size:27px; font-weight:700; text:root.page == 8 ? (root.success ? (root.demo ? "预览完成" : "安装完成") : "安装未完成") : root.headings[root.page];}
+                        Label {text: root.page == 8 ? (root.demo ? "未修改任何磁盘或系统配置。" : root.success ? "重启后请移除安装介质。" : "请查看下方记录，已写入的数据不会自动还原。") : root.hints[root.page];wrap:word-wrap;}
+                        if root.page == 0: VerticalLayout {
+                            spacing: 16px;
+                            Rectangle {
+                                Image { width:100%;height:100%; source: @image-url("landscape.svg"); image-fit:fill; }
+                                VerticalLayout {padding:24px;alignment:center;spacing:8px;
+                                    Label {text:"ElvaraOS";color:white;font-weight:800;font-size:36px;}
+                                    Label {text:"ARCH LINUX  /  ZEN";color:#dcf3ff;font-weight:600;}
+                                }
+                            }
+                            Panel {VerticalLayout {padding:16px;spacing:7px;
+                                Label {text:"开始之前";font-weight:700;color:#192e51;}
+                                Label {text:"请接通电源并备份数据。稍后可选择桌面环境和附加软件。";wrap:word-wrap;}
+                            }}
+                        }
+                        if root.page == 1: VerticalLayout {
+                            spacing: 14px;
+                            Panel {HorizontalLayout {padding:16px;spacing:10px;
+                                Label {text:root.busy ? "正在检查连接…" : root.online ? "网络已连接" : "尚未连接";color:root.online ? #05745e : #274677;font-weight:700;}
+                                Button {text:"重新检测";enabled:!root.busy;clicked=>{root.refresh();}}
+                            }}
+                            if !root.online && root.networks.length > 0: VerticalLayout {
+                                spacing:10px;
+                                ComboBox {model:root.networks;current-index <=> root.wifi;}
+                                LineEdit {text <=> root.wifi-pass;input-type:InputType.password;placeholder-text:"Wi-Fi 密码，开放网络可留空";}
+                                Button {text:"连接 Wi-Fi";enabled:!root.busy && root.wifi>=0;clicked=>{root.connect();}}
+                            }
+                            CheckBox {text:"使用中国大陆镜像源";checked <=> root.use-mirrors;}
+                            Rectangle {}
+                        }
+                        if root.page == 2: VerticalLayout {
+                            spacing:10px;
+                            Button {text:root.busy ? "正在扫描…" : "刷新磁盘";enabled:!root.busy;clicked=>{root.refresh();}}
+                            ScrollView { VerticalLayout { spacing:7px;
+                                for item[i] in root.disks: Choice {caption:item;active:root.disk==i;picked=>{root.disk=i;root.notice="";}}
+                            }}
+                        }
+                        if root.page == 3: VerticalLayout {
+                            spacing:10px;
+                            Label {text:root.disks[root.disk];font-weight:700;overflow:elide;}
+                            ComboBox {model:["格式化已有根分区","使用最大连续空闲空间（UEFI / GPT）","清空整块磁盘并自动分区"];current-index <=> root.layout-mode;selected(value)=>{root.part=-1;root.notice="";}}
+                            if root.layout-mode == 1: Field {caption:"根分区大小（GiB），另建 1 GiB EFI 分区";LineEdit {text <=> root.root-size;placeholder-text:"留空使用剩余连续空间";}}
+                            if root.layout-mode == 0 && root.boot != "BIOS": HorizontalLayout {
+                                height: 34px;spacing:12px;
+                                Label {text:"EFI 系统分区（保留文件）";}
+                                if root.esps.length > 0: ComboBox {model:root.esps;current-index <=> root.esp;}
+                                if root.esps.length == 0: Label {text:"无可用 FAT EFI 分区";color:#ad3034;}
+                            }
+                            if root.layout-mode == 0: Label {text:"选择要格式化的根分区";font-weight:600;}
+                            if root.wipe: Label {text:"此磁盘上的所有系统、分区和文件都将被删除。";color:#b32730;wrap:word-wrap;}
+                            if root.layout-mode == 0: ScrollView {VerticalLayout {spacing:7px;
+                                for item[i] in root.parts: Choice {caption:item;active:root.part==i;picked=>{root.part=i;root.notice="";}}
+                                if root.parts.length == 0: Label {text:"未找到空闲、可写的非 EFI 分区。";wrap:word-wrap;}
+                            }}
+                            Field {caption:"根文件系统";ComboBox {model: root.fs-list;current-index <=> root.fs-index;}}
+                            if root.layout-mode != 0: Rectangle {}
+                        }
+                        if root.page == 4: VerticalLayout {
+                            spacing:16px;
+                            HorizontalLayout {spacing:16px;
+                                Field {caption:"用户名";LineEdit {text <=> root.username;placeholder-text:"例如 elvara";}}
+                                Field {caption:"主机名";LineEdit {text <=> root.hostname;}}
+                            }
+                            HorizontalLayout {spacing:16px;
+                                Field {caption:"登录密码";LineEdit {text <=> root.password;input-type:InputType.password;}}
+                                Field {caption:"确认密码";LineEdit {text <=> root.password-confirm;input-type:InputType.password;}}
+                            }
+                            HorizontalLayout {spacing:16px;
+                                Field {caption:"时区";ComboBox {model: root.timezone-list;current-index <=> root.timezone-index;}}
+                                Field {caption:"键盘布局";ComboBox {model: root.kb-layout-list;current-index <=> root.kb-layout-index;}}
+                            }
+                            Rectangle {}
+                        }
+                        if root.page == 5: VerticalLayout {
+                            spacing: 12px;
+                            Field { caption: "桌面环境";
+                                ComboBox { model: root.desktops; current-index <=> root.desktop; }
+                            }
+                            Label { text: root.descriptions[root.desktop]; color: #2455ae; }
+                            CheckBox { text: "安装额外应用、游戏与开发工具（含 AUR）"; enabled: root.desktop > 0; checked <=> root.apps; }
+                            CheckBox { text: "使用 iwd 作为 Wi-Fi 后端"; checked <=> root.iwd; }
+                            CheckBox { text: "检测 Windows 并添加 GRUB 启动项"; checked <=> root.dualboot; }
+                            if root.desktop > 0: Label { text: "图形桌面会安装驱动和第三方软件包，可能需要访问 AUR 和 GitHub。"; wrap:word-wrap; }
+                            Rectangle {}
+                        }
+                        if root.page == 6: VerticalLayout {
+                            spacing:12px;
+                            Panel {VerticalLayout {padding:16px;spacing:12px;
+                                RowInfo {caption:"目标磁盘";value:root.disks[root.disk];}
+                                RowInfo {caption:"启动 / 文件系统";value:root.boot + "  /  " + root.fs-list[root.fs-index];}
+                                RowInfo {caption:"登录账户";value:root.username+"@"+root.hostname;}
+                                RowInfo {caption:"时区 / 键盘";value:root.timezone-list[root.timezone-index]+"  /  "+root.kb-layout-values[root.kb-layout-index];}
+                                RowInfo {caption:"桌面环境";value:root.desktops[root.desktop] + (root.desktop>0 && root.apps ? " + 额外应用" : "");}
+                                    RowInfo {caption:"系统选项";value:(root.use-mirrors ? "国内源" : "Live 源") + (root.iwd ? " · iwd" : "") + (root.dualboot ? " · Windows 检测" : "");}
+                            }}
+                            Label {text:(root.wipe ? "将清空整盘 " : root.layout-mode == 1 ? "将在空闲空间创建分区 " : "将格式化分区 ")+root.destination; color:#b32730;font-weight:700;wrap:word-wrap;}
+                            if root.esp-note != "": Label {text:root.esp-note;wrap:word-wrap;}
+                            LineEdit {text <=> root.confirmation;placeholder-text:"输入 "+root.destination+" 确认操作";}
+                            Rectangle {}
+                        }
+                        if root.page >= 7: VerticalLayout {
+                            spacing:12px;
+                            Label {text: root.step-text+"   "+round(root.displayed-progress*100)+"%";font-weight:700;}
+                            Rectangle {height:8px;border-radius:4px;background:#dde7f5;
+                                Rectangle {x: 0px; y: 0px; height: 100%; width: parent.width * root.displayed-progress;border-radius:4px;background:#2d69eb;}
+                            }
+                            TextEdit {text:root.log-text;read-only:true;wrap:word-wrap;}
+                        }
                     }
                 }
             }
-        }
-        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
-        Rectangle { min-height: 8px; max-height: 8px; }
-        HorizontalLayout {
-            min-height: 36px; max-height: 36px;
-            Button { text: "← 上一步"; min-width: 96px; clicked => { current-page = 4; } }
-            Rectangle { }
-            Button {
-                text: "开始安装";
-                min-width: 96px;
-                enabled: username != "" && password != "" && password == password-confirm && hostname != "";
-                clicked => { current-page = 6; on-start-install(); }
-            }
-        }
-    }
-
-    // Installing
-    VerticalLayout {
-        visible: current-page == 6;
-        padding-left: 60px; padding-right: 60px;
-        padding-top: 40px; padding-bottom: 40px;
-        spacing: 16px;
-
-        Text {
-            text: "正在安装 ElvaraOS";
-            font-size: 24px;
-            horizontal-alignment: center;
-            min-height: 36px;
-            max-height: 36px;
-        }
-        Text {
-            text: step-text;
-            horizontal-alignment: center;
-            wrap: word-wrap;
-            min-height: 30px;
-            max-height: 30px;
-        }
-        TextEdit {
-            text: install-log-text;
-            read-only: true;
-            vertical-stretch: 1;
-        }
-        ProgressIndicator { progress: progress; min-height: 8px; max-height: 8px; }
-        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
-        Rectangle { min-height: 8px; max-height: 8px; }
-        HorizontalLayout {
-            min-height: 36px; max-height: 36px;
-            Button {
-                text: "取消安装";
-                visible: installing;
-                min-width: 96px;
-                clicked => { on-cancel-install(); }
-            }
-            Rectangle { }
-        }
-    }
-
-    // Complete
-    VerticalLayout {
-        visible: current-page == 7;
-        padding-left: 60px; padding-right: 60px;
-        padding-top: 40px; padding-bottom: 40px;
-        spacing: 0px;
-
-        Rectangle { }
-        Text {
-            text: install-success ? "✓" : "!";
-            font-size: 48px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            min-height: 80px;
-            max-height: 80px;
-        }
-        Rectangle { min-height: 20px; max-height: 20px; }
-        Text {
-            text: install-success ? "安装完成！" : "安装失败";
-            font-size: 24px;
-            horizontal-alignment: center;
-            min-height: 36px;
-            max-height: 36px;
-        }
-        Rectangle { min-height: 16px; max-height: 16px; }
-        Text {
-            text: install-success
-                ? "ElvaraOS 已经安装到您的硬盘中。\n现在可以重启进入新系统。"
-                : install-error;
-            horizontal-alignment: center;
-            wrap: word-wrap;
-            min-height: 64px;
-            max-height: 64px;
-        }
-        Rectangle { }
-        Rectangle { min-height: 1px; max-height: 1px; background: #d8d8d8; }
-        Rectangle { min-height: 16px; max-height: 16px; }
-        HorizontalLayout {
-            min-height: 36px; max-height: 36px;
-            Button {
-                text: install-success ? "退出安装程序" : "返回上一步";
-                min-width: 110px;
-                clicked => {
-                    if (install-success) { on-quit(); }
-                    else { current-page = 5; }
-                }
-            }
-            Rectangle { }
-            Button {
-                text: install-success ? "重启系统" : "退出";
-                min-width: 96px;
-                clicked => {
-                    if (install-success) { on-reboot(); }
-                    else { on-quit(); }
-                }
+            Label {text:root.notice; color:#ad3034;wrap:word-wrap;max-height:58px;overflow:elide;}
+            Rectangle {height:1px;background:#dfe6f1;}
+            HorizontalLayout {
+                height:40px;spacing:12px;
+                if root.page < 7: Button {text:root.page==0 ? "退出" : "上一步";enabled:!root.busy;clicked=>{root.back();}}
+                Rectangle {}
+                if root.page < 7: Button {primary:true;text:root.page==0 ? "开始设置  →" : root.page==6 ? (root.demo ? "模拟安装" : "确认并安装") : "下一步  →";
+                    enabled:!root.busy && (root.page!=1 || root.online) && (root.page!=2 || root.disk>=0) && (root.page!=3 || root.layout-mode != 0 || root.part>=0) && (root.page!=6 || (root.destination!="" && root.confirmation==root.destination));
+                    clicked=>{root.next();}}
+                if root.page==7: Button {text:root.stopping ? "正在停止…" : "请求停止";enabled:!root.stopping && root.progress<0.95;clicked=>{root.cancel();}}
+                if root.page==8: Button {text:"关闭";clicked=>{root.back();}}
+                if root.page==8 && root.success && !root.demo: Button {text:"重启系统";primary:true;clicked=>{root.reboot();}}
             }
         }
     }
