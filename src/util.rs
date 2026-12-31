@@ -45,21 +45,11 @@ pub fn preflight(fs: &str, efi: bool) -> anyhow::Result<()> {
                 .any(|s| s == "/mnt" || s.starts_with("/mnt/")),
         "无法确认 /mnt 空闲，请检查挂载状态"
     );
-    anyhow::ensure!(check_network(), "网络不可用");
+    anyhow::ensure!(command_exists("curl"), "缺少 curl");
     Ok(())
 }
 pub fn check_network() -> bool {
-    [
-        "https://mirrors.ustc.edu.cn/archlinux/core/os/x86_64/core.db",
-        "https://archlinux.org",
-    ]
-    .iter()
-    .any(|url| {
-        Command::new("curl")
-            .args(["-fsIL", "--max-time", "6", url])
-            .output()
-            .is_ok_and(|o| o.status.success())
-    })
+    crate::mirrors::online()
 }
 
 /// Scan Wi-Fi networks using nmcli, return list of (ssid, security_type)

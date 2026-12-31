@@ -15,6 +15,7 @@ mod cli;
 mod custom;
 mod disk;
 mod efi;
+mod mirrors;
 mod system;
 mod util;
 
@@ -479,9 +480,12 @@ fn do_install(
     let boot_mode = &config.boot_mode;
     custom::preflight(&config.desktop, config.apps).map_err(|e| format!("{e:#}"))?;
     util::preflight(&config.fs_type, boot_mode != "boot").map_err(|e| e.to_string())?;
-    if config.use_mirrors {
-        system::configure_mirrors().map_err(|e| e.to_string())?;
-    }
+    progress(
+        0.0,
+        "镜像测速".into(),
+        "正在并发下载 core.db，筛选可用镜像…".into(),
+    );
+    mirrors::select("", config.use_mirrors, "").map_err(|e| e.to_string())?;
     progress(0.0, "检查磁盘".into(), "重新核对目标设备和挂载状态".into());
     let current = efi::get_disk_data().map_err(|e| e.to_string())?;
     if !current.contains(&config.device) {
@@ -613,19 +617,11 @@ fn do_install(
     } else {
         disk::log("安装中止，正在清理挂载点...\n".into());
     }
-    for attempt in 1..=3 {
-        let Err(e) = disk::sudo(&["umount", "-R", "/mnt"]) else {
-            break;
-        };
-        let msg = e.to_string();
-        if attempt == 3 || !(msg.contains("目标忙") || msg.contains("target is busy")) {
-            return Err(format!(
-                "{}\n卸载 /mnt 失败，请关闭占用该目录的程序：{e}",
-                result.err().unwrap_or_default()
-            ));
-        }
-        disk::log("/mnt 正忙，2 秒后重试卸载...\n".into());
-        std::thread::sleep(std::time::Duration::from_secs(2));
+    if let Err(e) = disk::unmount_target() {
+        return Err(format!(
+            "{}\n清理挂载点失败：{e}",
+            result.err().unwrap_or_default()
+        ));
     }
     result?;
 

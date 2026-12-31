@@ -28,34 +28,6 @@ pub fn write_system_file(mount_point: &str, path: &str, content: &str) -> anyhow
         content.as_bytes(),
     )
 }
-pub fn configure_mirrors() -> anyhow::Result<()> {
-    let path = "/etc/pacman.d/mirrorlist";
-    let current = std::fs::read_to_string(path)?;
-    let mut text = String::new();
-    for host in [
-        "mirrors.ustc.edu.cn",
-        "mirrors.bfsu.edu.cn",
-        "mirrors.aliyun.com",
-        "mirrors.zju.edu.cn",
-        "mirrors.tuna.tsinghua.edu.cn",
-    ] {
-        text.push_str(&format!(
-            "Server = https://{host}/archlinux/$repo/os/$arch\n"
-        ));
-    }
-    let preferred = text.clone();
-    for line in current
-        .lines()
-        .filter(|l| !preferred.lines().any(|p| p == l.trim()))
-    {
-        text.push_str(line);
-        text.push('\n');
-    }
-    if text != current {
-        pipe(&["tee", path], text.as_bytes())?;
-    }
-    Ok(())
-}
 pub fn generate_fstab(mount_point: &str) -> anyhow::Result<()> {
     let out = Command::new("sudo")
         .args(["-n", "genfstab", "-U", mount_point])
@@ -111,6 +83,8 @@ pub(crate) fn transfer_error(line: &str) -> bool {
         "无法获取某些文件",
         "获取文件失败",
         "connection timed out",
+        "connection timeout",
+        "无法从",
     ]
     .iter()
     .any(|msg| lower.contains(msg))
@@ -153,17 +127,20 @@ pub fn download(root: &str, mut run: impl FnMut() -> anyhow::Result<()>) -> anyh
         if attempt == 3 || !transfer_error(&error) {
             return Err(e);
         }
-        for path in ["/etc/pacman.d/mirrorlist", "/etc/pacman.conf"] {
+        crate::disk::log("下载中断，重新测速并切换镜像…\n".into());
+        if let Err(err) = crate::mirrors::select(root, false, &error) {
+            crate::disk::log(format!("{err}，保留原配置重试\n"));
+        }
+        {
+            let path = "/etc/pacman.conf";
             let file = format!("{root}{path}");
-            if std::path::Path::new(&file).is_symlink() {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&file) else {
-                continue;
-            };
-            if let Some(new) = reorder(&text, &error, path.ends_with(".conf")) {
-                write_system_file(root, path, &new)?;
-                crate::disk::log(format!("{file} 已降低故障镜像优先级\n"));
+            if !std::path::Path::new(&file).is_symlink() {
+                if let Ok(text) = std::fs::read_to_string(&file) {
+                    if let Some(new) = reorder(&text, &error, true) {
+                        write_system_file(root, path, &new)?;
+                        crate::disk::log(format!("{file} 已降低故障镜像优先级\n"));
+                    }
+                }
             }
         }
         crate::disk::log(format!("下载失败，等待重试（第 {} / 3 次）\n", attempt + 1));

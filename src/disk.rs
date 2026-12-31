@@ -265,3 +265,131 @@ mod tests {
         assert!(added(&l.used, &after, 1, 1025).is_err());
     }
 }
+
+fn busy_mount(msg: &str) -> bool {
+    msg.contains("target is busy")
+        || msg.contains("目标忙")
+        || msg.contains("device or resource busy")
+}
+
+pub fn unmount_target() -> anyhow::Result<()> {
+    let mut diagnostic = String::new();
+    for attempt in 1..=4 {
+        let Err(e) = sudo(&["env", "LC_ALL=C", "umount", "-R", "/mnt"]) else {
+            log("已正常卸载 /mnt\n".into());
+            return Ok(());
+        };
+        if !busy_mount(&e.to_string()) {
+            return Err(e);
+        }
+        if attempt == 1 || attempt == 4 {
+            // Inspect only real mount points. Never use fuser -k on the Live system.
+            let _ = sudo(&["findmnt", "-R", "-o", "TARGET,SOURCE,FSTYPE", "/mnt"]);
+            diagnostic.clear();
+            for mount in ["/mnt/boot", "/mnt"] {
+                if let Ok(out) = Command::new("sudo")
+                    .args(["-n", "env", "LC_ALL=C", "fuser", "-vmM", mount])
+                    .current_dir("/")
+                    .output()
+                {
+                    if out.status.success() {
+                        diagnostic.push_str(&String::from_utf8_lossy(&out.stderr));
+                        diagnostic.push_str(&String::from_utf8_lossy(&out.stdout));
+                        diagnostic.push('\n');
+                    }
+                }
+            }
+            if diagnostic.is_empty() {
+                diagnostic.push_str(
+                    "未识别占用者，请检查 sudo findmnt -R /mnt 及 sudo fuser -vmM /mnt\n",
+                );
+            }
+            log(diagnostic.clone());
+        }
+        if attempt == 1 {
+            // pacstrap -K may leave helpers using the new keyring even on failure.
+            let home = "/mnt/etc/pacman.d/gnupg";
+            if std::fs::canonicalize(home).is_ok_and(|path| path == std::path::Path::new(home)) {
+                log("尝试释放目标系统 pacman 密钥环后台服务…\n".into());
+                if let Err(err) = sudo(&[
+                    "timeout",
+                    "5",
+                    "gpgconf",
+                    "--homedir",
+                    home,
+                    "--kill",
+                    "all",
+                ]) {
+                    log(format!("目标密钥环清理未完成：{err}\n"));
+                }
+            }
+        }
+        if attempt == 4 {
+            log("/mnt 仍忙，尝试同步数据并延迟卸载…\n".into());
+            return lazy_unmount(sudo, || {
+                let out = Command::new("findmnt")
+                    .args(["-rn", "-o", "TARGET"])
+                    .output()?;
+                anyhow::ensure!(
+                    out.status.success() && !out.stdout.is_empty(),
+                    "无法读取挂载表"
+                );
+                Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+            })
+            .map_err(|err| anyhow::anyhow!("延迟卸载或验证失败：{err}\n{e}\n{diagnostic}"));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(attempt));
+    }
+    unreachable!()
+}
+
+#[test]
+fn busy_detection() {
+    assert!(busy_mount("umount: /mnt: target is busy."));
+    assert!(busy_mount("umount: /mnt: 目标忙。"));
+    assert!(!busy_mount("umount: /mnt: permission denied"));
+}
+
+fn lazy_unmount(
+    mut run: impl FnMut(&[&str]) -> anyhow::Result<()>,
+    mounts: impl FnOnce() -> anyhow::Result<String>,
+) -> anyhow::Result<()> {
+    run(&["sync", "-f", "/mnt"])?;
+    run(&["umount", "-Rl", "/mnt"])?;
+    let targets = mounts()?;
+    anyhow::ensure!(
+        !targets
+            .lines()
+            .any(|s| s == "/mnt" || s.starts_with("/mnt/")),
+        "/mnt 或其子挂载点仍在挂载表中"
+    );
+    log("已延迟卸载 /mnt。后台进程可能仍占用磁盘，请关机后再拔盘，重试安装前请重启。\n".into());
+    Ok(())
+}
+
+#[test]
+fn lazy_cleanup() {
+    let mut calls = Vec::new();
+    lazy_unmount(
+        |args| {
+            calls.push(args.join(" "));
+            Ok(())
+        },
+        || Ok("/\n/mnt2\n".into()),
+    )
+    .unwrap();
+    assert_eq!(calls, ["sync -f /mnt", "umount -Rl /mnt"]);
+    for mount in ["/mnt", "/mnt/boot"] {
+        assert!(lazy_unmount(|_| Ok(()), || Ok(mount.into())).is_err());
+    }
+    assert!(lazy_unmount(|_| anyhow::bail!("sync failed"), || unreachable!()).is_err());
+    assert!(lazy_unmount(
+        |args| {
+            anyhow::ensure!(args[0] == "sync", "umount failed");
+            Ok(())
+        },
+        || unreachable!()
+    )
+    .is_err());
+    assert!(lazy_unmount(|_| Ok(()), || anyhow::bail!("findmnt failed")).is_err());
+}

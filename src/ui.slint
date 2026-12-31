@@ -207,7 +207,7 @@ export component MainWindow inherits Window {
                                 LineEdit {text <=> root.wifi-pass;input-type:InputType.password;placeholder-text:"Wi-Fi 密码，开放网络可留空";}
                                 Button {text:"连接 Wi-Fi";enabled:!root.busy && root.wifi>=0;clicked=>{root.connect();}}
                             }
-                            CheckBox {text:"使用中国大陆镜像源";checked <=> root.use-mirrors;}
+                            CheckBox {text:"测速时加入中国大陆镜像";checked <=> root.use-mirrors;}
                             Rectangle {}
                         }
                         if root.page == 2: VerticalLayout {
@@ -273,7 +273,7 @@ export component MainWindow inherits Window {
                                 RowInfo {caption:"登录账户";value:root.username+"@"+root.hostname;}
                                 RowInfo {caption:"时区 / 键盘";value:root.timezone-list[root.timezone-index]+"  /  "+root.kb-layout-values[root.kb-layout-index];}
                                 RowInfo {caption:"桌面环境";value:root.desktops[root.desktop] + (root.desktop>0 && root.apps ? " + 额外应用" : "");}
-                                    RowInfo {caption:"系统选项";value:(root.use-mirrors ? "国内源" : "Live 源") + (root.iwd ? " · iwd" : "") + (root.dualboot ? " · Windows 检测" : "");}
+                                    RowInfo {caption:"系统选项";value:(root.use-mirrors ? "国内及 Live 源测速" : "Live 源") + (root.iwd ? " · iwd" : "") + (root.dualboot ? " · Windows 检测" : "");}
                             }}
                             Label {text:(root.wipe ? "将清空整盘 " : root.layout-mode == 1 ? "将在空闲空间创建分区 " : "将格式化分区 ")+root.destination; color:#b32730;font-weight:700;wrap:word-wrap;}
                             if root.esp-note != "": Label {text:root.esp-note;wrap:word-wrap;}
